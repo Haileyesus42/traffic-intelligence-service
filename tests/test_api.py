@@ -50,7 +50,7 @@ def make_client(
 ) -> tuple[TestClient, FakeProvider]:
     fake = provider or FakeProvider()
     settings = Settings(
-        openai_api_key="test-key" if configured else None,
+        deepseek_api_key="test-key" if configured else None,
         vision_model="fake-vision-model",
         max_image_bytes=max_image_bytes,
     )
@@ -74,7 +74,7 @@ def test_health_reports_status_without_calling_provider() -> None:
     assert response.status_code == 200
     body = response.json()
     assert body["status"] == "ok"
-    assert body["provider"] == "openai"
+    assert body["provider"] == "deepseek"
     assert body["model"] == "fake-vision-model"
     assert body["model_configured"] is True
     assert provider.calls == []

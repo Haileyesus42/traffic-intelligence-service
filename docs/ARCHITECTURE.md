@@ -33,11 +33,12 @@ integration and the extension points for future wearable input.
      Pillow validation/preprocessing  ModelClient (protocol)
                  │                            │
                  ▼                            ▼
-          ProcessedImage          app/vision/providers/openai_client.py
-          (bytes + metadata)              OpenAIModelClient
+          ProcessedImage          app/vision/providers/deepseek_client.py
+          (bytes + metadata)              DeepSeekModelClient (default)
                                              │
                                              ▼
-                                    OpenAI Responses API
+                                  OpenAI-compatible Responses API
+                                  (DeepSeek by default)
 ```
 
 Shared building blocks:
@@ -122,9 +123,14 @@ The provider receives a data URL:
 data:image/jpeg;base64,<base64 of normalized bytes>
 ```
 
-It builds a Responses API request of this shape:
+The default provider is `DeepSeekModelClient`. It constructs the OpenAI SDK
+with `base_url="https://api.deepseek.com"` and the configured model id (default
+`deepseek-flash`, the API id for DeepSeek V4.1 Flash vision). The optional
+`OpenAIModelClient` uses the same adapter with the OpenAI base URL. The request
+shape is the OpenAI-compatible Responses format accepted by DeepSeek:
 
 ```python
+# DeepSeek base URL and model come from Settings
 client.responses.create(
     model=settings.vision_model,
     input=[
@@ -148,14 +154,15 @@ by the provider is reported back; if it is absent, the configured model name is
 used as a fallback label. The client never substitutes a different model or
 provider.
 
-The OpenAI SDK is created with the configured timeout and `max_retries=0`, so
-failures surface quickly and consistently. (Retries can be added later as an
+The SDK is created with the configured base URL, timeout and `max_retries=0`,
+so failures surface quickly and consistently. (Retries can be added later as an
 explicit policy.)
 
 ### Error translation
 
-`OpenAIModelClient` catches SDK exceptions and raises domain errors from
-`app/vision/errors.py`. Callers never import `openai` exception types.
+`OpenAICompatibleModelClient` catches SDK exceptions and raises domain errors
+from `app/vision/errors.py`. Callers never import `openai` exception types, and
+neither the engine nor the API knows which provider is selected.
 
 | Provider condition | Domain error | HTTP status |
 |---|---|---|
@@ -182,6 +189,11 @@ class ModelClient(Protocol):
     def analyze(self, *, image_data_url: str, question: str) -> ModelAnswer: ...
 ```
 
+This repository ships two implementations of the protocol:
+`DeepSeekModelClient` (default) and `OpenAIModelClient` (optional). Both inherit
+the shared `OpenAICompatibleModelClient` adapter because both APIs use the
+OpenAI-compatible Responses format.
+
 To add a provider:
 
 1. Implement `ModelClient` in a new module under `app/vision/providers/`.
@@ -197,7 +209,7 @@ business logic.
 
 ## 7. Why the engine is synchronous
 
-The engine is a normal blocking function. OpenAI's SDK calls and Pillow work
+The engine is a normal blocking function. Provider SDK calls and Pillow work
 are I/O- and CPU-bound operations that are easier to reason about
 synchronously, and the CLI is inherently synchronous.
 
@@ -216,7 +228,7 @@ and update the engine behind the same interface.
 - **No retention.** Uploads are not written to disk or a database by this
   service. They are still sent to the cloud provider and are subject to that
   provider's data policies.
-- **Secret isolation.** `OPENAI_API_KEY` is read from the environment, never
+- **Secret isolation.** The selected provider's key (`DEEPSEEK_API_KEY` by default) is read from the environment, never
   logged or returned. `/health` exposes only whether it is configured.
 - **Sanitized errors.** Unexpected exceptions return a generic `500`; stack
   traces stay in server logs.

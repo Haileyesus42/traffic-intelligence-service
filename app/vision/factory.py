@@ -6,23 +6,40 @@ importing the web framework.
 
 from __future__ import annotations
 
-from app.config import Settings
+from app.config import ConfigurationError, Settings
 from app.vision.engine import VisionEngine
 from app.vision.image_processor import ImageProcessor
+from app.vision.providers.deepseek_client import DeepSeekModelClient
 from app.vision.providers.openai_client import OpenAIModelClient
 
 
 def build_engine(settings: Settings) -> VisionEngine:
-    """Build the default VisionEngine (OpenAI provider + Pillow processor)."""
+    """Build the default VisionEngine for the configured provider."""
     processor = ImageProcessor(
         max_bytes=settings.max_image_bytes,
         max_dimension=settings.max_image_dimension,
         max_pixels=settings.max_image_pixels,
     )
-    provider = OpenAIModelClient(
-        api_key=settings.openai_api_key,
-        model=settings.vision_model,
-        detail=settings.vision_detail,
-        timeout_seconds=settings.timeout_seconds,
-    )
+
+    if settings.vision_provider == "deepseek":
+        provider = DeepSeekModelClient(
+            api_key=settings.deepseek_api_key,
+            model=settings.vision_model,
+            base_url=settings.deepseek_base_url,
+            detail=settings.vision_detail,
+            timeout_seconds=settings.timeout_seconds,
+        )
+    elif settings.vision_provider == "openai":
+        provider = OpenAIModelClient(
+            api_key=settings.openai_api_key,
+            model=settings.vision_model,
+            base_url=settings.openai_base_url,
+            detail=settings.vision_detail,
+            timeout_seconds=settings.timeout_seconds,
+        )
+    else:
+        raise ConfigurationError(
+            f"Unsupported vision provider: {settings.vision_provider}"
+        )
+
     return VisionEngine(provider=provider, image_processor=processor)

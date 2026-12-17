@@ -1,7 +1,8 @@
 """Application configuration loaded from the environment.
 
 Configuration lives outside source code. Secrets are never logged or returned
-in API responses.
+in API responses. DeepSeek is the default vision provider; the OpenAI-compatible
+adapter is kept as an optional provider behind the same ModelClient contract.
 """
 
 from __future__ import annotations
@@ -16,7 +17,13 @@ from dotenv import load_dotenv
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
-DEFAULT_MODEL = "gpt-6.3-astra"
+DEFAULT_PROVIDER = "deepseek"
+SUPPORTED_PROVIDERS = frozenset({"deepseek", "openai"})
+# DeepSeek V4.1 Flash is exposed under this API model id and supports images.
+DEFAULT_DEEPSEEK_MODEL = "deepseek-flash"
+DEFAULT_OPENAI_MODEL = "gpt-6.3-astra"
+DEFAULT_DEEPSEEK_BASE_URL = "https://api.deepseek.com"
+DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1"
 DEFAULT_DETAIL = "auto"
 DEFAULT_TIMEOUT_SECONDS = 60.0
 DEFAULT_MAX_IMAGE_BYTES = 10 * 1024 * 1024
@@ -59,51 +66,88 @@ class Settings:
     :meth:`from_env`.
     """
 
-    openai_api_key: str | None = None
-    vision_model: str = DEFAULT_MODEL
+    vision_provider: str = DEFAULT_PROVIDER
+    vision_model: str = DEFAULT_DEEPSEEK_MODEL
     vision_detail: str = DEFAULT_DETAIL
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS
     max_image_bytes: int = DEFAULT_MAX_IMAGE_BYTES
     max_image_dimension: int = DEFAULT_MAX_IMAGE_DIMENSION
     max_image_pixels: int = DEFAULT_MAX_IMAGE_PIXELS
+
+    deepseek_api_key: str | None = None
+    deepseek_base_url: str = DEFAULT_DEEPSEEK_BASE_URL
+    openai_api_key: str | None = None
+    openai_base_url: str = DEFAULT_OPENAI_BASE_URL
+
     host: str = DEFAULT_HOST
     port: int = DEFAULT_PORT
 
     def __post_init__(self) -> None:
+        if self.vision_provider not in SUPPORTED_PROVIDERS:
+            raise ConfigurationError(
+                "VISION_PROVIDER must be one of: "
+                + ", ".join(sorted(SUPPORTED_PROVIDERS))
+            )
         if not self.vision_model or not self.vision_model.strip():
-            raise ConfigurationError("OPENAI_VISION_MODEL must not be empty")
+            raise ConfigurationError("VISION_MODEL must not be empty")
         if self.vision_detail not in ALLOWED_DETAIL_LEVELS:
             raise ConfigurationError(
-                "OPENAI_VISION_DETAIL must be one of: "
+                "VISION_DETAIL must be one of: "
                 + ", ".join(sorted(ALLOWED_DETAIL_LEVELS))
             )
         if self.timeout_seconds <= 0:
-            raise ConfigurationError("OPENAI_TIMEOUT_SECONDS must be greater than 0")
+            raise ConfigurationError("VISION_TIMEOUT_SECONDS must be greater than 0")
         if self.max_image_bytes <= 0:
             raise ConfigurationError("MAX_IMAGE_BYTES must be greater than 0")
         if self.max_image_dimension <= 0:
             raise ConfigurationError("MAX_IMAGE_DIMENSION must be greater than 0")
         if self.max_image_pixels <= 0:
             raise ConfigurationError("MAX_IMAGE_PIXELS must be greater than 0")
+        if not self.deepseek_base_url.startswith(("http://", "https://")):
+            raise ConfigurationError("DEEPSEEK_BASE_URL must be an http(s) URL")
+        if not self.openai_base_url.startswith(("http://", "https://")):
+            raise ConfigurationError("OPENAI_BASE_URL must be an http(s) URL")
         if not (1 <= self.port <= 65535):
             raise ConfigurationError("PORT must be between 1 and 65535")
 
     @property
+    def api_key(self) -> str | None:
+        """API key for the selected provider. Never expose this value."""
+        if self.vision_provider == "openai":
+            return self.openai_api_key
+        return self.deepseek_api_key
+
+    @property
+    def base_url(self) -> str:
+        """Base URL for the selected provider."""
+        if self.vision_provider == "openai":
+            return self.openai_base_url
+        return self.deepseek_base_url
+
+    @property
     def model_configured(self) -> bool:
-        """True when an API key is present. Never exposes the key itself."""
-        return bool(self.openai_api_key and self.openai_api_key.strip())
+        """True when an API key is present for the selected provider."""
+        return bool(self.api_key and self.api_key.strip())
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> "Settings":
         source = os.environ if env is None else env
+        provider = (source.get("VISION_PROVIDER") or DEFAULT_PROVIDER).strip().lower()
+        model = (source.get("VISION_MODEL") or "").strip()
+        if not model:
+            model = (
+                DEFAULT_OPENAI_MODEL
+                if provider == "openai"
+                else DEFAULT_DEEPSEEK_MODEL
+            )
         return cls(
-            openai_api_key=(source.get("OPENAI_API_KEY") or "").strip() or None,
-            vision_model=(source.get("OPENAI_VISION_MODEL") or DEFAULT_MODEL).strip(),
-            vision_detail=(source.get("OPENAI_VISION_DETAIL") or DEFAULT_DETAIL).strip(),
+            vision_provider=provider,
+            vision_model=model,
+            vision_detail=(source.get("VISION_DETAIL") or DEFAULT_DETAIL).strip(),
             timeout_seconds=float(
                 _read_number(
                     source,
-                    "OPENAI_TIMEOUT_SECONDS",
+                    "VISION_TIMEOUT_SECONDS",
                     DEFAULT_TIMEOUT_SECONDS,
                 )
             ),
@@ -134,6 +178,10 @@ class Settings:
                     minimum=1,
                 )
             ),
+            deepseek_api_key=(source.get("DEEPSEEK_API_KEY") or "").strip() or None,
+            deepseek_base_url=(source.get("DEEPSEEK_BASE_URL") or DEFAULT_DEEPSEEK_BASE_URL).strip(),
+            openai_api_key=(source.get("OPENAI_API_KEY") or "").strip() or None,
+            openai_base_url=(source.get("OPENAI_BASE_URL") or DEFAULT_OPENAI_BASE_URL).strip(),
             host=(source.get("HOST") or DEFAULT_HOST).strip(),
             port=int(
                 _read_number(

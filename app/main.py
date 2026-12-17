@@ -136,6 +136,7 @@ def create_app(
     def health(settings_dep: Settings = Depends(get_app_settings)) -> HealthResponse:
         """Report application liveness without making a paid provider call."""
         return HealthResponse(
+            provider=settings_dep.vision_provider,
             model=settings_dep.vision_model,
             model_configured=settings_dep.model_configured,
         )

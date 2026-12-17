@@ -4,6 +4,10 @@ Project 1 of the **Umojee Vision Engine**: a small, self-contained AI visual
 assistant. A user selects a photograph, asks a natural-language question about
 it, and receives an answer from a cloud Vision Language Model.
 
+The default cloud vision model is **DeepSeek V4.1 Flash** (API model id
+`deepseek-flash`). The provider is pluggable, and an optional OpenAI provider is
+included behind the same interface.
+
 This repository is deliberately independent of Meta Smart Glasses, the Umojee
 mobile app, LiveKit, voice recognition and the AI Concierge. It exists to prove
 the visual-intelligence component in isolation before it is integrated into
@@ -15,8 +19,8 @@ the visual-intelligence component in isolation before it is integrated into
 
 - Upload or select a JPEG, PNG or WebP image through a web page or the CLI.
 - Ask any natural-language question about the image.
-- Send the processed image and question to the OpenAI **Responses API** using a
-  vision-capable model.
+- Send the processed image and question to the DeepSeek **Responses API** using
+  the vision-capable `deepseek-flash` model.
 - Return a structured result: answer, model identifier, processing latency and
   image metadata.
 - Validate image content (not just the file extension) and bound its size.
@@ -43,9 +47,10 @@ queues, or integrate with wearable hardware.
          │
    VISION ENGINE  ── ImageProcessor (Pillow)
          │
-   MODEL CLIENT  ── OpenAIModelClient
+   MODEL CLIENT  ── DeepSeekModelClient (default)
+         │            └─ OpenAICompatibleModelClient
          │
-     OPENAI API
+    DEEPSEEK API
          │
    VISION MODEL
          │
@@ -65,14 +70,16 @@ More detail: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 | Component | File | Responsibility |
 |---|---|---|
-| Configuration | `app/config.py` | Read and validate environment settings. Secrets never leave this module. |
+| Configuration | `app/config.py` | Read and validate environment settings, including provider selection. Secrets never leave this module. |
 | Domain errors | `app/vision/errors.py` | Provider-independent error types mapped to HTTP statuses. |
 | Response models | `app/vision/models.py` | Pydantic result, image metadata and health models. |
 | Image processor | `app/vision/image_processor.py` | Content validation, orientation correction, mode normalization, downscaling and re-encoding. |
 | Provider contract | `app/vision/providers/base.py` | `ModelClient` protocol and `ModelAnswer` value object. |
-| OpenAI adapter | `app/vision/providers/openai_client.py` | Responses API call, base64 image input and SDK-error translation. |
+| OpenAI-compatible adapter | `app/vision/providers/openai_compatible.py` | Shared Responses API call, base64 image input and SDK-error translation. |
+| DeepSeek adapter | `app/vision/providers/deepseek_client.py` | Default provider: DeepSeek base URL and `deepseek-flash` model. |
+| OpenAI adapter (optional) | `app/vision/providers/openai_client.py` | Optional provider using the same adapter. |
 | Vision engine | `app/vision/engine.py` | Validate question, preprocess image, call provider, measure latency, return structured result. |
-| Engine factory | `app/vision/factory.py` | Wire the default engine from configuration (shared by API and CLI). |
+| Engine factory | `app/vision/factory.py` | Wire the selected provider from configuration (shared by API and CLI). |
 | API routes | `app/api/routes.py` | Upload handling, question validation, dependency injection. |
 | Application | `app/main.py` | FastAPI app, health endpoint, error handlers, static web UI. |
 | CLI | `app/cli/main.py` | Terminal interface using the same `VisionEngine`. |
@@ -84,7 +91,7 @@ More detail: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 ## 4. Installation on Linux
 
 Requirements: Python 3.11+ (developed and tested on Python 3.12) and network
-access to install dependencies and reach the OpenAI API.
+access to install dependencies and reach the DeepSeek API.
 
 ```bash
 cd umojee-vision-lab
@@ -93,11 +100,15 @@ source .venv/bin/activate
 python -m pip install --upgrade pip
 pip install -r requirements.txt
 cp .env.example .env
-# Edit .env and set OPENAI_API_KEY (see below)
+# Edit .env and set DEEPSEEK_API_KEY (see below)
 ```
 
 Pillow wheels usually include WebP support. If your platform lacks it, install a
 Pillow build with WebP enabled.
+
+The `openai` package in `requirements.txt` is the official OpenAI Python SDK. It
+is used here because DeepSeek exposes an OpenAI-compatible Responses API at
+`https://api.deepseek.com`; it does not mean requests go to OpenAI.
 
 ---
 
@@ -108,23 +119,36 @@ Copy `.env.example` to `.env`. Never commit `.env`; it is listed in
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `OPENAI_API_KEY` | *(empty)* | Required for real inference. Never logged or returned. |
-| `OPENAI_VISION_MODEL` | `gpt-6.3-astra` | Vision-capable model used with the Responses API. |
-| `OPENAI_VISION_DETAIL` | `auto` | Image detail level: `auto`, `low`, `high` or `original` (model-dependent). |
-| `OPENAI_TIMEOUT_SECONDS` | `60` | Provider request timeout. |
+| `VISION_PROVIDER` | `deepseek` | `deepseek` or `openai`. |
+| `DEEPSEEK_API_KEY` | *(empty)* | Required for the default provider. Never logged or returned. |
+| `DEEPSEEK_BASE_URL` | `https://api.deepseek.com` | DeepSeek API base URL. |
+| `OPENAI_API_KEY` | *(empty)* | Optional; only for `VISION_PROVIDER=openai`. |
+| `OPENAI_BASE_URL` | `https://api.openai.com/v1` | Optional; only for `VISION_PROVIDER=openai`. |
+| `VISION_MODEL` | *(provider default)* | Optional model override. DeepSeek default: `deepseek-flash`. OpenAI default: `gpt-6.3-astra`. |
+| `VISION_DETAIL` | `auto` | Image detail level: `auto`, `low`, `high` or `original` (provider-dependent). |
+| `VISION_TIMEOUT_SECONDS` | `60` | Provider request timeout. |
 | `MAX_IMAGE_BYTES` | `10485760` (10 MiB) | Maximum accepted upload size. |
 | `MAX_IMAGE_DIMENSION` | `2048` | Longest side after downscaling. |
 | `MAX_IMAGE_PIXELS` | `40000000` | Decoded-pixel safety limit. |
 | `HOST` / `PORT` | `127.0.0.1` / `8000` | Server bind settings for `run.py`. |
-| `RUN_REAL_OPENAI_TEST` | `0` | Set to `1` to opt into the paid integration test. |
+| `RUN_REAL_VISION_TEST` | `0` | Set to `1` to opt into the paid integration test. |
 
-The default model name comes from the current official vision guide; model
-names change over time. If your account uses a different vision-capable model,
-set `OPENAI_VISION_MODEL` accordingly. The application never silently switches
-models or providers.
+### Model identifier note
 
-The app starts even when `OPENAI_API_KEY` is missing. `/health` reports
+DeepSeek V4.1 Flash is exposed by the API under the model id **`deepseek-flash`**.
+The literal string `deepseek-v4.1` is not the documented API id. The vision guide
+states that `deepseek-flash` accepts images; `deepseek-v4-pro` is also listed for
+text/tool use. Set `VISION_MODEL` if you need a different vision-capable id.
+
+The application never silently switches models or providers. The app starts even
+when the selected provider's key is missing. `/health` reports
 `model_configured: false`, and `/analyze` returns a clear `503`.
+
+Reference documentation:
+
+- [DeepSeek Vision guide](https://api-docs.deepseek.com/guides/vision/)
+- [DeepSeek Responses API guide](https://api-docs.deepseek.com/guides/responses_api/)
+- [DeepSeek Responses API reference](https://api-docs.deepseek.com/api/create-response/)
 
 ---
 
@@ -162,7 +186,7 @@ Successful response (`200`):
 {
   "status": "success",
   "answer": "The sign says ...",
-  "model": "gpt-6.3-astra",
+  "model": "deepseek-flash",
   "latency_ms": 1234,
   "image": {
     "format": "PNG",
@@ -197,8 +221,8 @@ Error response:
 | `503` | Provider not configured / temporarily unavailable |
 | `504` | Provider timeout |
 
-`GET /health` returns liveness and whether a key is configured. It never calls
-the paid API.
+`GET /health` returns liveness, the selected provider/model and whether a key is
+configured. It never calls the paid API.
 
 ---
 
@@ -253,33 +277,37 @@ source .venv/bin/activate
 pytest
 ```
 
-Current suite: 62 tests pass, 1 opt-in integration test is skipped. Coverage
-includes image validation, provider error mapping, engine behaviour, API status
-codes, the CLI, health and static assets.
+Current suite: 75 tests pass, 1 opt-in integration test is skipped. Coverage
+includes image validation, provider error mapping, DeepSeek provider selection,
+config parsing, engine behaviour, API status codes, the CLI, health and static
+assets.
 
 Test files:
 
 - `tests/test_image_processor.py`
 - `tests/test_provider.py`
+- `tests/test_deepseek_provider.py`
+- `tests/test_config.py`
 - `tests/test_engine.py`
 - `tests/test_api.py`
 - `tests/test_cli.py`
-- `tests/test_integration_openai.py` (opt-in)
+- `tests/test_integration_vision.py` (opt-in)
 
 ---
 
 ## 10. Run the optional real API test
 
 This test makes a real paid request. Only run it when you intend to spend
-credits and have a valid key in `.env` or the environment.
+credits and have a valid key for the selected provider in `.env` or the
+environment.
 
 ```bash
 source .venv/bin/activate
-RUN_REAL_OPENAI_TEST=1 pytest -m integration -q
+RUN_REAL_VISION_TEST=1 pytest -m integration -q
 ```
 
-The test is skipped unless both `RUN_REAL_OPENAI_TEST=1` and `OPENAI_API_KEY`
-are present. It never prints the key.
+The test is skipped unless both `RUN_REAL_VISION_TEST=1` and the selected
+provider's key (DeepSeek by default) are present. It never prints the key.
 
 ---
 
@@ -291,10 +319,9 @@ are present. It never prints the key.
 - Health checks, startup, unit tests and the skipped integration test make no
   paid calls.
 - There is **no** response cache, so asking the same question twice costs twice.
-- Larger images and higher `OPENAI_VISION_DETAIL` levels can cost more. The
-  application downscales images above `MAX_IMAGE_DIMENSION` (default 2048) and
-  defaults to `detail=auto`, but you should review current provider pricing and
-  the image-cost calculator before sending large volumes.
+- DeepSeek resizes images for inference and caps image token cost per image;
+  larger source images, higher `VISION_DETAIL` levels and longer questions can
+  still change total cost. The exact rates live on the provider's pricing page.
 - Image dimensions, the model and the detail level are the main cost levers.
 
 ---
@@ -303,8 +330,8 @@ are present. It never prints the key.
 
 - One image per request and no conversation history.
 - No streaming responses; the HTTP request waits for the full answer.
-- Single-provider implementation (OpenAI). The interface is replaceable, but no
-  other provider is included.
+- DeepSeek is the default provider. An OpenAI provider is included as an
+  alternative behind the same interface; no other provider is included.
 - No authentication/rate limiting on the API — it is a local practice project.
   Do not expose it directly to the public internet.
 - No persistent storage, analytics or user accounts.
@@ -312,7 +339,8 @@ are present. It never prints the key.
   video streaming or AI Concierge integration by design.
 - Animated/APNG/WebP animations are not treated specially; only the decoded
   still image is analyzed.
-- The default model name may need to be changed as provider model names evolve.
+- Provider model names change over time; use `VISION_MODEL` to select a
+  vision-capable id if the default changes.
 - Text extraction/translation is emergent model behaviour, not a dedicated OCR
   pipeline.
 

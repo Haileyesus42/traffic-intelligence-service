@@ -17,7 +17,8 @@ testable and observable.
 ## 1. Why split the code into engine, provider, API and CLI?
 
 A common first version puts everything in one FastAPI route: read the upload,
-call OpenAI, return the answer. That works once, but it creates two problems:
+call the cloud model, return the answer. That works once, but it creates two
+problems:
 
 1. The CLI would duplicate the logic or depend on HTTP.
 2. Swapping the AI provider would require editing application code.
@@ -26,8 +27,8 @@ This project separates four responsibilities:
 
 | Layer | Knows about | Does not know about |
 |---|---|---|
-| `ImageProcessor` | Pillow, image formats, limits | HTTP, OpenAI, CLI |
-| `ModelClient` (provider) | OpenAI SDK, request shape | HTTP, Pillow, CLI |
+| `ImageProcessor` | Pillow, image formats, limits | HTTP, provider, CLI |
+| `ModelClient` (provider) | OpenAI-compatible SDK, request shape | HTTP, Pillow, CLI |
 | `VisionEngine` | Both of the above | HTTP, HTML, CLI |
 | FastAPI / CLI | User input and output | Pillow internals, SDK error types |
 
@@ -46,10 +47,13 @@ an immutable dataclass with validation in `__post_init__`.
 
 Key ideas:
 
-- **Secrets never live in source.** `OPENAI_API_KEY` is read from the
-  environment. The application can start without it; only real analysis fails
-  with a clear error. `/health` reports `model_configured` as a boolean, never
-  the key.
+- **Secrets never live in source.** The selected provider's key
+  (`DEEPSEEK_API_KEY` by default) is read from the environment. The application
+  can start without it; only real analysis fails with a clear error. `/health`
+  reports `model_configured` as a boolean, never the key.
+- **Provider selection is configuration.** `VISION_PROVIDER` chooses `deepseek`
+  (default) or `openai`; only the matching key is required.
+  `VISION_MODEL` overrides the provider's default model id.
 - **`.env` is loaded from the project root only.** `load_dotenv` is given an
   explicit path so a random parent `.env` cannot influence the app.
 - **Limits are configuration, not magic numbers.** The upload byte limit,
@@ -118,11 +122,26 @@ The final `ProcessedImage` object is a value object: bytes, media type, final an
 original dimensions, and flags for resizing/orientation. Nothing downstream needs
 to know how Pillow produced it.
 
-## 4. Talking to a vision model (`app/vision/providers/openai_client.py`)
+## 4. Talking to a vision model (`app/vision/providers/`)
+
+The default provider is DeepSeek. Its V4.1 Flash vision model is exposed under
+the model id **`deepseek-flash`**, and DeepSeek's Responses API is
+OpenAI-compatible, so the official OpenAI Python SDK is used with a different
+base URL. The provider classes live under `app/vision/providers/`:
+
+- `openai_compatible.py` — shared request shape and SDK error translation.
+- `deepseek_client.py` — sets `base_url="https://api.deepseek.com"` and the
+  DeepSeek model; this is the default.
+- `openai_client.py` — optional alternative using the same adapter.
+
+A useful distinction: **the product version and the API model id are not the
+same string.** "DeepSeek V4.1 Flash" is the model family; the documented API id
+for image input is `deepseek-flash`. This is why the default is
+`deepseek-flash`, and why `VISION_MODEL` exists as an override.
 
 ### 4.1 The API shape
 
-The current OpenAI Responses API accepts a list of input items. The project
+The OpenAI-compatible Responses API accepts a list of input items. The project
 sends a single user message with two content parts:
 
 ```python
@@ -157,10 +176,10 @@ when images are reused many times.
 
 ### 4.3 Why translate provider errors?
 
-The `openai` SDK has its own exception classes. Letting those escape would make
-the API route depend on OpenAI, and switching providers would break error
-handling. Instead the provider catches SDK errors and raises domain errors from
-`app/vision/errors.py`, for example `ProviderTimeoutError` or
+The SDK has its own exception classes. Letting those escape would make the API
+route depend on the SDK/provider, and switching providers would break error
+handling. Instead `OpenAICompatibleModelClient` catches SDK errors and raises
+domain errors from `app/vision/errors.py`, for example `ProviderTimeoutError` or
 `ProviderRateLimitError`. The API maps those to HTTP status codes once, in one
 place.
 
@@ -287,9 +306,9 @@ mode. The layout collapses to a single column on narrow screens.
 Three techniques are used together:
 
 1. **Fake at the boundary.** `FakeProvider` implements `ModelClient` and returns
-   a `ModelAnswer`. Engine tests never touch OpenAI.
+   a `ModelAnswer`. Engine tests never touch a real provider.
 2. **Fake the SDK object.** Provider tests pass a fake client whose
-   `responses.create` records its arguments and optionally raises real `openai`
+   `responses.create` records its arguments and optionally raises real SDK
    exception objects. This tests the translation layer itself.
 3. **Inject the engine into the app.** `create_app(settings, engine)` lets API
    tests exercise routing, upload handling and HTTP status mapping without
@@ -358,8 +377,9 @@ and on-device capture without rewriting this layer.
 
 ## 11. Suggested exercises
 
-1. Add a second `ModelClient` backed by a different provider (or a local model)
-   and switch via configuration. Notice that no route or CLI code changes.
+1. Add another `ModelClient` (for example a local vision model). The repo
+   already ships DeepSeek and OpenAI; notice that adding a third requires no
+   route or CLI changes.
 2. Add a `VisionProvenance` field (for example `source="upload"`) at the API
    boundary and include it in the response, without passing it to the engine.
 3. Add a per-IP rate limit to the FastAPI route and test the `429` response.
@@ -372,8 +392,9 @@ and on-device capture without rewriting this layer.
 
 - **VLM (Vision Language Model):** a model that accepts images and text and
   produces text.
-- **Responses API:** OpenAI's newer request/response interface. The image and
-  text are supplied as content items on an input message.
+- **Responses API:** the OpenAI-compatible request/response interface used by
+  both DeepSeek and OpenAI here. The image and text are supplied as content
+  items on an input message.
 - **Input image / input text:** the content parts in a Responses request.
 - **Data URL:** a `data:<mime>;base64,<bytes>` string that embeds a file in a
   request.

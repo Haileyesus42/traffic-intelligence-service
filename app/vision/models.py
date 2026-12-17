@@ -32,7 +32,7 @@ class HealthResponse(BaseModel):
     status: Literal["ok"] = "ok"
     service: str = "umojee-vision-lab"
     version: str = "0.1.0"
-    provider: str = "openai"
+    provider: str = "deepseek"
     model: str
     model_configured: bool
 

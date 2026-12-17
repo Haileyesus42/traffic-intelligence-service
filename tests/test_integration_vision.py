@@ -1,9 +1,9 @@
-"""Opt-in real OpenAI integration test.
+"""Opt-in real vision-provider integration test.
 
 This test spends real API credits. It is skipped unless BOTH conditions hold:
 
-* ``RUN_REAL_OPENAI_TEST=1`` is set in the environment.
-* ``OPENAI_API_KEY`` is present.
+* ``RUN_REAL_VISION_TEST=1`` is set in the environment.
+* The selected provider API key is present (DeepSeek by default).
 
 It never prints or returns the API key.
 """
@@ -19,7 +19,7 @@ from PIL import Image
 from app.config import Settings
 from app.vision.factory import build_engine
 
-RUN_REAL_TEST = os.getenv("RUN_REAL_OPENAI_TEST") == "1"
+RUN_REAL_TEST = os.getenv("RUN_REAL_VISION_TEST") == "1"
 
 
 def _sample_png() -> bytes:
@@ -31,12 +31,12 @@ def _sample_png() -> bytes:
 @pytest.mark.integration
 @pytest.mark.skipif(
     not RUN_REAL_TEST,
-    reason="Set RUN_REAL_OPENAI_TEST=1 to run the paid real-API test.",
+    reason="Set RUN_REAL_VISION_TEST=1 to run the paid real-API test.",
 )
 def test_real_openai_vision_round_trip() -> None:
     settings = Settings.from_env()
     if not settings.model_configured:
-        pytest.skip("OPENAI_API_KEY is required for the real integration test.")
+        pytest.skip("Configured provider API key is required for the real integration test.")
 
     engine = build_engine(settings)
     result = engine.analyze(
