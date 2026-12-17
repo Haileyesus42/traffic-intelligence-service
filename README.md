@@ -198,7 +198,7 @@ Successful response (`200`):
   "answer": "The sign says ...",
   "model": "deepseek-flash",
   "latency_ms": 1234,
-  "context_used": "Approximate location inferred from the request IP: Addis Ababa, Ethiopia. This is coarse and may be inaccurate.",
+  "context_used": "Approximate location of the user's current connection inferred from the request IP: Addis Ababa, Ethiopia. This is a coarse guess and the photo may be from somewhere else (for example a travel photo). Use it only as a location hint.",
   "image": {
     "format": "PNG",
     "width": 1024,
@@ -383,11 +383,15 @@ must decide whether that third-party request is acceptable. Set
 
 The provider also receives a fixed system instruction to answer only from the
 image and supplied context, avoid inventing place/person/product names, and say
-when it is uncertain. It treats the supplied country/region as a strong
-constraint: a landmark in another country must not be named unless the image
-itself shows clear evidence, and a conflict with the location hint must be
-stated rather than silently ignored. User context is placed in the user message,
-not the system instruction.
+when it is uncertain. It is told that location context is the user's
+**connection** location, not necessarily the photo's location. A uniquely
+recognizable landmark in another country should still be identified, with the
+mismatch noted; a less distinctive natural landmark should not be named merely
+because it looks similar. For example, an Eiffel Tower photo uploaded from
+Ethiopia should still be identified as Paris (with a mismatch note), while a
+generic waterfall should not be assigned to a different country without strong
+evidence. User context is placed in the user message, not the system
+instruction.
 
 This matters for travel: a vision model looking only at pixels can confuse
 visually similar landmarks. The same waterfall image was misidentified as a

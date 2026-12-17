@@ -57,7 +57,7 @@ def test_public_ip_returns_a_short_location_hint() -> None:
 
     assert seen == ["https://ipwho.is/8.8.8.8"]
     assert hint is not None
-    assert hint.startswith("Approximate location inferred from the request IP:")
+    assert hint.startswith("Approximate location of the user's current connection inferred from the request IP:")
     assert "San Jose, California, United States" in hint
     assert len(hint) <= MAX_LOCATION_CONTEXT_CHARS
 

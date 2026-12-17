@@ -70,10 +70,11 @@ def _format_location(data: dict[str, Any]) -> str | None:
     if not parts:
         return None
     hint = (
-        "Approximate location inferred from the request IP: "
+        "Approximate location of the user's current connection inferred from "
+        "the request IP: "
         + ", ".join(parts)
-        + ". This is a coarse IP guess; the actual scene may be elsewhere in "
-        "the same country or region. Use it only as a location hint."
+        + ". This is a coarse guess and the photo may be from somewhere else "
+        "(for example a travel photo). Use it only as a location hint."
     )
     return hint[:MAX_LOCATION_CONTEXT_CHARS]
 

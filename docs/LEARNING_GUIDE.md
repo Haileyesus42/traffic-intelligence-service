@@ -201,7 +201,9 @@ and cost expectations.
 A vision model only sees pixels. Ask "what is this place?" about a wide
 waterfall and it may confidently name a different waterfall that looks similar.
 Asking a glasses wearer to type context is not acceptable, so the API infers a
-coarse location automatically from the request's client IP.
+coarse location automatically from the request's client IP. Remember that this is
+the user's connection location, not necessarily the photo's location: travel
+photos, destination photos and shared images can show another country.
 
 Flow:
 
@@ -220,9 +222,10 @@ Flow:
    is reported back as `context_used`. Lookup failures are non-fatal.
 6. A fixed system instruction still tells the model to use only the image and
    supplied context, avoid inventing names, and state uncertainty. It treats the
-   supplied country/region as a strong constraint: a confident identification of
-   a landmark in another country requires clear in-image evidence, and a
-   conflict with the hint must be stated rather than silently ignored.
+   location as the user's connection location, not the photo's location: a
+   uniquely recognizable landmark elsewhere (for example the Eiffel Tower) is
+   still identified with the mismatch noted, while an ambiguous natural landmark
+   must not be assigned to another country just because it looks similar.
 
 Privacy trade-off: the geolocation provider necessarily receives the public IP.
 The raw IP is not logged here, and `IP_LOCATION_ENABLED=false` disables the whole

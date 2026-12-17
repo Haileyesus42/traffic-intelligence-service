@@ -90,6 +90,7 @@ def test_successful_response_is_returned_with_model_and_request_shape() -> None:
     assert content[1]["image_url"] == IMAGE_DATA_URL
     assert content[1]["detail"] == "low"
     assert "Never invent" in call["instructions"]
+    assert "not necessarily where the photo was taken" in call["instructions"]
 
 
 def test_missing_api_key_fails_clearly_without_calling_network() -> None:
@@ -181,6 +182,7 @@ def test_context_and_grounding_instructions_are_sent() -> None:
 
     call = fake.responses.calls[0]
     assert "Never invent" in call["instructions"]
+    assert "not necessarily where the photo was taken" in call["instructions"]
     text = call["input"][0]["content"][0]["text"]
     assert text.startswith("What is this place?")
     assert "Additional context from the user:" in text
