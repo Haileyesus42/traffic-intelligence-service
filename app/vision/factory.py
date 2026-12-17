@@ -29,6 +29,7 @@ def build_engine(settings: Settings) -> VisionEngine:
             base_url=settings.deepseek_base_url,
             detail=settings.vision_detail,
             timeout_seconds=settings.timeout_seconds,
+            web_search=settings.vision_web_search_enabled,
         )
     elif settings.vision_provider == "openai":
         provider = OpenAIModelClient(

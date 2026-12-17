@@ -20,6 +20,7 @@ the visual-intelligence component in isolation before it is integrated into
 - Upload or select a JPEG, PNG or WebP image through a web page or the CLI.
 - Ask any natural-language question about the image.
 - Infer approximate location automatically from the client IP (no user-entered context).
+- Use DeepSeek's built-in web/image search tool to verify place and landmark identifications.
 - Optionally use Google Cloud Vision landmark/web detection as an extra visual hint (disabled by default).
 - Send the processed image and question to the DeepSeek **Responses API** using
   the vision-capable `deepseek-flash` model.
@@ -131,6 +132,7 @@ Copy `.env.example` to `.env`. Never commit `.env`; it is listed in
 | `OPENAI_BASE_URL` | `https://api.openai.com/v1` | Optional; only for `VISION_PROVIDER=openai`. |
 | `VISION_MODEL` | *(provider default)* | Optional model override. DeepSeek default: `deepseek-flash`. OpenAI default: `gpt-6.3-astra`. |
 | `VISION_DETAIL` | `auto` | Image detail level: `auto`, `low`, `high` or `original` (provider-dependent). |
+| `VISION_WEB_SEARCH_ENABLED` | `true` | DeepSeek only: declare `deepseek_web_search` (web + image search). Set `false` to disable. |
 | `VISION_TIMEOUT_SECONDS` | `60` | Provider request timeout. |
 | `MAX_IMAGE_BYTES` | `10485760` (10 MiB) | Maximum accepted upload size. |
 | `MAX_IMAGE_DIMENSION` | `2048` | Longest side after downscaling. |
@@ -318,11 +320,11 @@ source .venv/bin/activate
 pytest
 ```
 
-Current suite: 124 tests pass, 1 opt-in integration test is skipped. Coverage
-includes image validation, provider error mapping, DeepSeek provider selection,
-config parsing, context handling, IP-location lookup/caching/privacy, Google
-Vision grounding parsing/errors, engine behaviour, API status codes, the CLI,
-health and static assets.
+Current suite: 127 tests pass, 1 opt-in integration test is skipped. Coverage
+includes image validation, provider error mapping, DeepSeek provider selection
+and web/image-search tool declaration, config parsing, context handling,
+IP-location lookup/caching/privacy, Google Vision grounding parsing/errors,
+engine behaviour, API status codes, the CLI, health and static assets.
 
 Test files:
 
@@ -371,8 +373,12 @@ provider's key (DeepSeek by default) are present. It never prints the key.
   $1.50/1,000 for Landmark Detection and $3.50/1,000 for Web Detection
   ([Cloud Vision pricing](https://cloud.google.com/vision/pricing)). That is a
   small per-image cost but it is a second billable provider.
-- Image dimensions, the model, the detail level and optional visual grounding
-  are the main cost levers.
+- DeepSeek's server-side `deepseek_web_search` tool (including image search) is
+  not separately billed; only the extra model tokens from search results and
+  the final answer are billed. It does add latency. Set
+  `VISION_WEB_SEARCH_ENABLED=false` to turn it off.
+- Image dimensions, the model, the detail level, optional visual search and
+  optional Google Vision grounding are the main cost levers.
 
 ---
 
@@ -396,6 +402,27 @@ the IP; non-public addresses never leave the process; lookup failures are
 non-fatal. The geolocation provider does receive the public IP, so operators
 must decide whether that third-party request is acceptable. Set
 `IP_LOCATION_ENABLED=false` to disable the feature entirely.
+
+### DeepSeek web and image search
+
+The DeepSeek chat app has a **Search** toggle. The API does not search
+automatically just because you send an image: the client must declare the
+`deepseek_web_search` server tool. DeepSeek's docs state that with
+`deepseek-flash`, this tool also performs **image search when the message
+contains an image** — the same "Relevant images found" behaviour visible in the
+chat app.
+
+When `VISION_WEB_SEARCH_ENABLED=true` (the default), our DeepSeek provider
+declares `tools=[{"type": "deepseek_web_search"}]` and adds an instruction to
+verify uncertain place/landmark identifications and cite sources. The model
+decides whether to search. If the user disables the feature
+(`VISION_WEB_SEARCH_ENABLED=false`), the request is visual-only again.
+
+The server search/image search itself is not separately billed; only model
+tokens are billed. Search results and citations add tokens and latency. This is
+the reason the same API key can produce a better place identification in the
+chat app: the chat app had Search turned on, while our original API request had
+not declared the tool. Reference: [DeepSeek Web Tools](https://api-docs.deepseek.com/guides/web_tools/).
 
 ### Optional Google Cloud Vision grounding
 
@@ -453,9 +480,11 @@ only bold/italic/code and list formatting, so model output cannot inject HTML.
   vision-capable id if the default changes.
 - Text extraction/translation is emergent model behaviour, not a dedicated OCR
   pipeline.
-- Place/landmark identification from pixels alone is not guaranteed. IP
-  geolocation is coarse and may be wrong on mobile carriers/VPNs; precise device
-  location and Places/retrieval grounding belong to later projects.
+- Place/landmark identification from pixels alone is not guaranteed. Web/image
+  search is enabled by default with DeepSeek and greatly improves this, but it
+  still depends on the model's choice to search. IP geolocation is coarse and
+  may be wrong on mobile carriers/VPNs; precise device location and
+  Places/retrieval grounding belong to later projects.
 - The default IP geolocation provider is a third-party service; its availability
   and terms are outside this project's control.
 - Google Cloud Vision grounding is optional, disabled by default, and requires a

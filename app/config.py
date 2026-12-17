@@ -41,6 +41,7 @@ DEFAULT_IP_LOCATION_SELF_ENDPOINT = "https://ipwho.is/"
 DEFAULT_GOOGLE_VISION_ENABLED = False
 DEFAULT_GOOGLE_VISION_ENDPOINT = "https://vision.googleapis.com/v1/images:annotate"
 DEFAULT_GOOGLE_VISION_TIMEOUT_SECONDS = 5.0
+DEFAULT_VISION_WEB_SEARCH_ENABLED = True
 ALLOWED_DETAIL_LEVELS = frozenset({"auto", "low", "high", "original"})
 
 
@@ -90,6 +91,7 @@ class Settings:
     vision_provider: str = DEFAULT_PROVIDER
     vision_model: str = DEFAULT_DEEPSEEK_MODEL
     vision_detail: str = DEFAULT_DETAIL
+    vision_web_search_enabled: bool = DEFAULT_VISION_WEB_SEARCH_ENABLED
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS
     max_image_bytes: int = DEFAULT_MAX_IMAGE_BYTES
     max_image_dimension: int = DEFAULT_MAX_IMAGE_DIMENSION
@@ -192,6 +194,11 @@ class Settings:
             vision_provider=provider,
             vision_model=model,
             vision_detail=(source.get("VISION_DETAIL") or DEFAULT_DETAIL).strip(),
+            vision_web_search_enabled=_read_bool(
+                source,
+                "VISION_WEB_SEARCH_ENABLED",
+                DEFAULT_VISION_WEB_SEARCH_ENABLED,
+            ),
             timeout_seconds=float(
                 _read_number(
                     source,

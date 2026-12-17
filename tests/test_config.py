@@ -114,3 +114,12 @@ def test_google_vision_is_disabled_by_default_and_parses_settings() -> None:
 def test_google_vision_key_alias_is_supported() -> None:
     settings = Settings.from_env({"GOOGLE_VISION_API_KEY": "alias-key"})
     assert settings.google_vision_api_key == "alias-key"
+
+
+def test_web_search_setting_defaults_true_and_can_be_disabled() -> None:
+    assert Settings.from_env({}).vision_web_search_enabled is True
+    assert (
+        Settings.from_env({"VISION_WEB_SEARCH_ENABLED": "false"})
+        .vision_web_search_enabled
+        is False
+    )

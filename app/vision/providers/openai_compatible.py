@@ -74,6 +74,8 @@ class OpenAICompatibleModelClient:
         client: Any | None = None,
         provider_name: str = "OpenAI-compatible",
         api_key_env_var: str = "VISION_API_KEY",
+        tools: list[dict[str, Any]] | None = None,
+        instructions: str | None = None,
     ) -> None:
         if not model or not model.strip():
             raise ValueError("A model identifier is required")
@@ -82,6 +84,8 @@ class OpenAICompatibleModelClient:
         self._provider_name = provider_name
         self._api_key_env_var = api_key_env_var
         self._api_key = (api_key or "").strip() or None
+        self._tools = list(tools) if tools else None
+        self._instructions = instructions or GROUNDING_INSTRUCTIONS
         # When no key is configured, keep the service running (so /health
         # works) but fail clearly on the first analysis request.
         self._client = client
@@ -116,24 +120,28 @@ class OpenAICompatibleModelClient:
         if context:
             user_text = f"{question}\n\nAdditional context from the user:\n{context}"
 
+        request: dict[str, Any] = {
+            "model": self._model,
+            "instructions": self._instructions,
+            "input": [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "input_text", "text": user_text},
+                        {
+                            "type": "input_image",
+                            "image_url": image_data_url,
+                            "detail": self._detail,
+                        },
+                    ],
+                }
+            ],
+        }
+        if self._tools:
+            request["tools"] = self._tools
+
         try:
-            response = self._client.responses.create(
-                model=self._model,
-                instructions=GROUNDING_INSTRUCTIONS,
-                input=[
-                    {
-                        "role": "user",
-                        "content": [
-                            {"type": "input_text", "text": user_text},
-                            {
-                                "type": "input_image",
-                                "image_url": image_data_url,
-                                "detail": self._detail,
-                            },
-                        ],
-                    }
-                ],
-            )
+            response = self._client.responses.create(**request)
         except APITimeoutError as exc:
             logger.warning("%s vision request timed out", self._provider_name)
             raise ProviderTimeoutError("The vision provider timed out.") from exc

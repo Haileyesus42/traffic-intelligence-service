@@ -259,6 +259,27 @@ usage-based) and privacy (the frame is sent to Google in addition to DeepSeek).
 Google Lens wrappers such as SerpApi/Apify are unofficial and can break or
 violate terms.
 
+### 4.8 Why the DeepSeek chat app can know more than our API call
+
+The DeepSeek chat app has **Search** and **DeepThink** toggles and can use
+DeepSeek's server tools. An API request is stateless: the model only sees what
+we send and only uses tools we explicitly declare. Same provider and same model
+family does **not** mean the same behaviour.
+
+DeepSeek's API docs say `deepseek_web_search` works with `deepseek-flash`, and
+that when the user message contains images the tool can perform **image search**
+(that is the "Relevant images found" behaviour in the chat app). It also supports
+web search and URL reading. The server tool itself is not separately billed;
+the search results still add model tokens and latency.
+
+Our DeepSeek client therefore declares
+`tools=[{"type": "deepseek_web_search"}]` when `VISION_WEB_SEARCH_ENABLED=true`
+(the default). The model still decides whether to search; we add an instruction
+to verify uncertain place identifications. Set the flag to `false` for
+visual-only requests. This is the fix for the Bale Mountains case: the chat app
+had image search available, while the original API call did not declare the
+tool, so the model could only guess from pixels.
+
 ## 5. Orchestration (`app/vision/engine.py`)
 
 `VisionEngine.analyze(image, question, context=None)` does these steps in order:
@@ -494,6 +515,9 @@ and on-device capture without rewriting this layer.
   or landmark-detection service to the VLM as hints.
 - **Landmark Detection / Web Detection:** Google Cloud Vision features for named
   landmarks and reverse-image-style web matches, respectively.
+- **Server tool:** a tool run on the model provider's side (for example
+  DeepSeek's `deepseek_web_search`) that must be declared in the API request.
+  The client does not execute it.
 - **System instruction:** a fixed instruction supplied separately from the
   user's message (here the `instructions` field). It sets behavioural rules; the
   user's question and context are kept in the user message.

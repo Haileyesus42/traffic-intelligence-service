@@ -177,6 +177,20 @@ system instruction, so it cannot replace the grounding rules. A vision model wit
 similar landmarks; context is the current grounding mechanism, and prompt rules
 reduce but do not eliminate overconfident identification.
 
+### DeepSeek web and image search
+
+Because the DeepSeek API is stateless and does not search unless told to, the
+DeepSeek client can declare `tools=[{"type": "deepseek_web_search"}]`
+(`VISION_WEB_SEARCH_ENABLED=true`, the default). The model then decides whether
+to search; when the user message contains an image, DeepSeek's tool can perform
+**image search** as well as web search and cite sources. The provider adds a
+short instruction to use that tool for uncertain place/landmark identifications.
+
+This is the difference between the DeepSeek chat app (which had Search enabled)
+and our original API call (which did not declare the tool). The server tool
+itself is not separately billed, but search results increase tokens and latency.
+Set `VISION_WEB_SEARCH_ENABLED=false` to return to visual-only requests.
+
 ### Optional Google Cloud Vision grounding
 
 When `GOOGLE_VISION_ENABLED=true` and a key is configured, `VisionEngine` asks
@@ -310,6 +324,8 @@ network rate limiting. It should not be exposed publicly as-is.
   private-IP skipping, failures and the server fallback.
 - Google Vision tests use `httpx.MockTransport` to cover request shape, parsing,
   empty/error responses, key/enable gating and engine-level non-fatal failure.
+- DeepSeek client tests assert that `deepseek_web_search` is declared only when
+  enabled and that the image content part is still present.
 - CLI tests invoke `main(argv, engine=fake, location_resolver=fake)` and inspect
   exit codes/output.
 - The real integration test is skipped unless explicitly enabled and credentials

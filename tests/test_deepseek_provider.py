@@ -120,3 +120,32 @@ def test_openai_client_is_still_a_distinct_provider() -> None:
     )
 
     assert answer.answer == "A red square."
+
+
+def test_web_search_tool_is_declared_when_enabled() -> None:
+    fake = _FakeOpenAI()
+    provider = DeepSeekModelClient(
+        api_key="deepseek-key", client=fake, web_search=True
+    )
+
+    provider.analyze(
+        image_data_url="data:image/png;base64,AAAA",
+        question="What is this place?",
+    )
+
+    call = fake.responses.calls[0]
+    assert call["tools"] == [{"type": "deepseek_web_search"}]
+    assert "Web search is available" in call["instructions"]
+    assert call["input"][0]["content"][1]["type"] == "input_image"
+
+
+def test_web_search_tool_is_not_declared_by_default() -> None:
+    fake = _FakeOpenAI()
+    provider = DeepSeekModelClient(api_key="deepseek-key", client=fake)
+
+    provider.analyze(
+        image_data_url="data:image/png;base64,AAAA",
+        question="What is this place?",
+    )
+
+    assert "tools" not in fake.responses.calls[0]
