@@ -28,10 +28,17 @@ class ModelClient(Protocol):
         """Identifier of the configured model."""
         ...
 
-    def analyze(self, *, image_data_url: str, question: str) -> ModelAnswer:
+    def analyze(
+        self,
+        *,
+        image_data_url: str,
+        question: str,
+        context: str | None = None,
+    ) -> ModelAnswer:
         """Answer ``question`` about the image in ``image_data_url``.
 
-        Implementations must translate provider-specific failures into the
-        domain errors in :mod:`app.vision.errors`.
+        ``context`` is optional user-supplied grounding (for example a
+        location). Implementations must translate provider-specific failures
+        into the domain errors in :mod:`app.vision.errors`.
         """
         ...

@@ -8,8 +8,9 @@ from typing import Any
 import pytest
 from PIL import Image
 
-from app.vision.engine import MAX_QUESTION_LENGTH, VisionEngine
+from app.vision.engine import MAX_CONTEXT_LENGTH, MAX_QUESTION_LENGTH, VisionEngine
 from app.vision.errors import (
+    InvalidContextError,
     InvalidImageError,
     InvalidQuestionError,
     ProviderAuthError,
@@ -36,8 +37,20 @@ class FakeProvider:
         self._error = error
         self.calls: list[dict[str, Any]] = []
 
-    def analyze(self, *, image_data_url: str, question: str) -> ModelAnswer:
-        self.calls.append({"image_data_url": image_data_url, "question": question})
+    def analyze(
+        self,
+        *,
+        image_data_url: str,
+        question: str,
+        context: str | None = None,
+    ) -> ModelAnswer:
+        self.calls.append(
+            {
+                "image_data_url": image_data_url,
+                "question": question,
+                "context": context,
+            }
+        )
         if self._error is not None:
             raise self._error
         return ModelAnswer(answer=self._answer, model=self.model)
@@ -67,6 +80,7 @@ def test_successful_analysis_returns_structured_result() -> None:
     assert (result.image.width, result.image.height) == (40, 20)
     assert result.image.original_width == 40
     assert provider.calls[0]["question"] == "What colour is this?"
+    assert provider.calls[0]["context"] is None
     assert provider.calls[0]["image_data_url"].startswith("data:image/png;base64,")
 
 
@@ -135,3 +149,39 @@ def test_latency_covers_image_processing_and_provider_call() -> None:
     result = engine.analyze(make_png(), "Describe it.")
 
     assert result.latency_ms == 1500
+
+
+def test_context_is_normalized_and_passed_to_provider() -> None:
+    provider = FakeProvider()
+    engine = make_engine(provider)
+
+    engine.analyze(
+        make_png(),
+        "What is this place?",
+        context="  Near Bahir Dar, Ethiopia  ",
+    )
+
+    assert provider.calls[0]["context"] == "Near Bahir Dar, Ethiopia"
+
+
+def test_blank_context_is_treated_as_none() -> None:
+    provider = FakeProvider()
+    engine = make_engine(provider)
+
+    engine.analyze(make_png(), "What is this?", context="   ")
+
+    assert provider.calls[0]["context"] is None
+
+
+def test_overlong_context_is_rejected() -> None:
+    provider = FakeProvider()
+    engine = make_engine(provider)
+
+    with pytest.raises(InvalidContextError):
+        engine.analyze(
+            make_png(),
+            "What is this?",
+            context="x" * (MAX_CONTEXT_LENGTH + 1),
+        )
+
+    assert provider.calls == []

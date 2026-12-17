@@ -33,6 +33,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="Question about the image. Prompted interactively when omitted.",
     )
     parser.add_argument(
+        "--context",
+        help="Optional context such as a location or event description.",
+    )
+    parser.add_argument(
         "--json",
         action="store_true",
         help="Print the full structured result as JSON.",
@@ -73,7 +77,11 @@ def main(
             return 1
 
     try:
-        result = vision_engine.analyze(image_path.read_bytes(), question)
+        result = vision_engine.analyze(
+            image_path.read_bytes(),
+            question,
+            context=args.context,
+        )
     except VisionError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1

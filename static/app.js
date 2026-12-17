@@ -9,6 +9,7 @@ const previewWrap = document.getElementById("preview-wrap");
 const preview = document.getElementById("preview");
 const previewMeta = document.getElementById("preview-meta");
 const questionInput = document.getElementById("question");
+const contextInput = document.getElementById("context");
 const analyzeButton = document.getElementById("analyze-btn");
 const analyzeLabel = document.getElementById("analyze-label");
 const spinner = document.getElementById("spinner");
@@ -94,6 +95,70 @@ function handleFile(file) {
   updateButton();
 }
 
+function escapeHtml(value) {
+  return String(value)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+function renderInline(value) {
+  let text = escapeHtml(value);
+  text = text.replace(/`([^`]+)`/g, "<code>$1</code>");
+  text = text.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+  text = text.replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, "$1<em>$2</em>");
+  return text;
+}
+
+function renderAnswer(raw) {
+  const lines = String(raw || "")
+    .replace(/\r\n?/g, "\n")
+    .split("\n");
+  const out = [];
+  let listType = null;
+  let paragraph = [];
+
+  const flushParagraph = () => {
+    if (!paragraph.length) return;
+    out.push(`<p>${paragraph.map(renderInline).join("<br>")}</p>`);
+    paragraph = [];
+  };
+  const closeList = () => {
+    if (!listType) return;
+    out.push(`</${listType}>`);
+    listType = null;
+  };
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) {
+      flushParagraph();
+      closeList();
+      continue;
+    }
+    const unordered = line.match(/^[-*•]\s+(.*)$/);
+    const ordered = line.match(/^\d+[.)]\s+(.*)$/);
+    if (unordered || ordered) {
+      flushParagraph();
+      const type = unordered ? "ul" : "ol";
+      if (listType !== type) {
+        closeList();
+        out.push(`<${type}>`);
+        listType = type;
+      }
+      out.push(`<li>${renderInline((unordered || ordered)[1])}</li>`);
+      continue;
+    }
+    closeList();
+    paragraph.push(line);
+  }
+  flushParagraph();
+  closeList();
+  return out.join("");
+}
+
 function addMeta(label, value) {
   const dt = document.createElement("dt");
   dt.textContent = label;
@@ -103,7 +168,7 @@ function addMeta(label, value) {
 }
 
 function renderResult(data) {
-  answerEl.textContent = data.answer || "";
+  answerEl.innerHTML = renderAnswer(data.answer || "");
   metaEl.replaceChildren();
   addMeta("Model", data.model || "unknown");
   addMeta("Latency", `${data.latency_ms ?? "?"} ms`);
@@ -122,6 +187,7 @@ function renderResult(data) {
 async function analyze() {
   const file = imageInput.files && imageInput.files[0];
   const question = questionInput.value.trim();
+  const context = contextInput.value.trim();
   if (!file || !question || analyzing) return;
 
   setError("");
@@ -131,6 +197,7 @@ async function analyze() {
     const form = new FormData();
     form.append("image", file);
     form.append("question", question);
+    if (context) form.append("context", context);
 
     const response = await fetch("/api/v1/vision/analyze", {
       method: "POST",
@@ -166,6 +233,7 @@ async function analyze() {
 function reset() {
   imageInput.value = "";
   questionInput.value = "";
+  contextInput.value = "";
   clearPreview();
   resultCard.classList.add("hidden");
   setError("");

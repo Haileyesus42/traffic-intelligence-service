@@ -45,6 +45,20 @@
           maxlength="2000"
           placeholder="What is in this image? Read the text. Is this sign in Amharic?"
         ></textarea>
+
+        <label class="field-label" for="context">
+          Optional context <span>(location, event, or other clue)</span>
+        </label>
+        <input
+          id="context"
+          class="context-input"
+          type="text"
+          maxlength="500"
+          autocomplete="off"
+          placeholder="e.g. The photo was taken near Bahir Dar, Ethiopia"
+        />
+        <p class="field-hint">Context helps the model ground its answer instead of guessing.</p>
+
         <div class="actions">
           <button id="analyze-btn" class="primary" type="button" disabled>
             <span id="spinner" class="spinner hidden" aria-hidden="true"></span>

@@ -15,6 +15,7 @@ from app.config import PROJECT_ROOT, Settings, get_settings
 from app.vision.engine import VisionEngine
 from app.vision.errors import (
     ImageTooLargeError,
+    InvalidContextError,
     InvalidImageError,
     InvalidQuestionError,
     ProviderAuthError,
@@ -36,6 +37,7 @@ STATIC_DIR = PROJECT_ROOT / "static"
 # Ordered from most specific to least specific.
 _ERROR_STATUS: tuple[tuple[type[VisionError], int], ...] = (
     (InvalidQuestionError, 400),
+    (InvalidContextError, 400),
     (InvalidImageError, 400),
     (UnsupportedImageError, 415),
     (ImageTooLargeError, 413),

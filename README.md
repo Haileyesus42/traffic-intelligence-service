@@ -19,6 +19,7 @@ the visual-intelligence component in isolation before it is integrated into
 
 - Upload or select a JPEG, PNG or WebP image through a web page or the CLI.
 - Ask any natural-language question about the image.
+- Optionally supply context (for example a location or event) to ground the answer.
 - Send the processed image and question to the DeepSeek **Responses API** using
   the vision-capable `deepseek-flash` model.
 - Return a structured result: answer, model identifier, processing latency and
@@ -179,6 +180,7 @@ uvicorn app.main:app --host 127.0.0.1 --port 8000
 |---|---|---|
 | `image` | JPEG, PNG or WebP file | Yes |
 | `question` | text (max 2000 characters) | Yes |
+| `context` | optional grounding text, max 500 characters (location, event, clue) | No |
 
 Successful response (`200`):
 
@@ -236,6 +238,15 @@ python -m app.cli.main \
   --question "What is in this image?"
 ```
 
+Add optional grounding context (very useful for place identification):
+
+```bash
+python -m app.cli.main \
+  --image photo.webp \
+  --question "What is this place?" \
+  --context "Photo taken near Bahir Dar, Ethiopia"
+```
+
 Omit `--question` to be prompted interactively:
 
 ```bash
@@ -254,12 +265,15 @@ Exit codes: `0` success, `1` analysis/read error, `2` missing or invalid path.
 
 ## 8. Use the web interface
 
-1. Open <http://127.0.0.1:8000/>.
+1. Open <http://127.0.0.1:8000/> (or the `PORT` you configured).
 2. Choose or drag a JPEG/PNG/WebP image. A preview appears.
 3. Type a question.
-4. Press **Analyze image**.
-5. Read the answer, model, latency and image details.
-6. Press **Clear** to reset the form and preview.
+4. Optionally type context such as “Photo taken near Bahir Dar, Ethiopia”.
+5. Press **Analyze image**.
+6. Read the answer, model, latency and image details. Simple Markdown (bold
+   text, bullet and numbered lists) is rendered safely; all model text is
+   HTML-escaped before any formatting is applied.
+7. Press **Clear** to reset the form and preview.
 
 The page is responsive and works on desktop and mobile widths. It uses no
 frontend framework and calls the same API described above. The browser checks
@@ -277,10 +291,10 @@ source .venv/bin/activate
 pytest
 ```
 
-Current suite: 75 tests pass, 1 opt-in integration test is skipped. Coverage
+Current suite: 82 tests pass, 1 opt-in integration test is skipped. Coverage
 includes image validation, provider error mapping, DeepSeek provider selection,
-config parsing, engine behaviour, API status codes, the CLI, health and static
-assets.
+config parsing, context handling, engine behaviour, API status codes, the CLI,
+health and static assets.
 
 Test files:
 
@@ -326,7 +340,25 @@ provider's key (DeepSeek by default) are present. It never prints the key.
 
 ---
 
-## 12. Current limitations
+## 12. Grounding and answer quality
+
+The provider receives a system instruction to answer only from the image and
+user-supplied context, to avoid inventing place/person/product names, and to say
+when it is uncertain. The optional `context` field is appended to the user
+message; the system instruction itself is fixed and not user-controlled.
+
+This matters for the travel use case: a vision model looking only at pixels can
+confuse visually similar landmarks. In practice, the same waterfall image was
+identified as a different African waterfall when no location was supplied. A
+short context line (or, later, GPS/Places data) is therefore much more reliable
+than asking the model to guess a name from a picture alone. Prompting reduces
+overconfident guesses but does not eliminate them.
+
+The web UI renders a small safe subset of Markdown because models commonly
+reply with `**bold**` and bullet lists. It escapes all text first, then applies
+only bold/italic/code and list formatting, so model output cannot inject HTML.
+
+## 13. Current limitations
 
 - One image per request and no conversation history.
 - No streaming responses; the HTTP request waits for the full answer.
@@ -343,10 +375,13 @@ provider's key (DeepSeek by default) are present. It never prints the key.
   vision-capable id if the default changes.
 - Text extraction/translation is emergent model behaviour, not a dedicated OCR
   pipeline.
+- Place/landmark identification from pixels alone is not guaranteed; the
+  optional `context` field is the current grounding mechanism. Production travel
+  use should add location/Places/retrieval grounding.
 
 ---
 
-## 13. Future wearable integration
+## 14. Future wearable integration
 
 `VisionEngine.analyze(image_bytes, question)` has no knowledge of where the
 bytes came from. A future smartphone camera, Meta Wearables Device Access

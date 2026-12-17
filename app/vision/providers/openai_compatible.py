@@ -34,6 +34,15 @@ from .base import ModelAnswer
 
 logger = logging.getLogger(__name__)
 
+GROUNDING_INSTRUCTIONS = (
+    "You are a careful visual assistant. Answer using only what is visible in "
+    "the image and the user-supplied context. Never invent a place, person, "
+    "product, or landmark name. If you are not confident about a specific "
+    "identification, say so explicitly and describe what you can observe "
+    "instead. Keep the answer concise. You may use simple Markdown (bold text, "
+    "bullet lists) for readability."
+)
+
 
 class OpenAICompatibleModelClient:
     """Call an OpenAI-compatible Responses API with an image and a question.
@@ -78,21 +87,32 @@ class OpenAICompatibleModelClient:
     def model(self) -> str:
         return self._model
 
-    def analyze(self, *, image_data_url: str, question: str) -> ModelAnswer:
+    def analyze(
+        self,
+        *,
+        image_data_url: str,
+        question: str,
+        context: str | None = None,
+    ) -> ModelAnswer:
         if self._client is None:
             raise ProviderNotConfiguredError(
                 f"The {self._provider_name} vision provider is not configured. "
                 f"Set {self._api_key_env_var}."
             )
 
+        user_text = question
+        if context:
+            user_text = f"{question}\n\nAdditional context from the user:\n{context}"
+
         try:
             response = self._client.responses.create(
                 model=self._model,
+                instructions=GROUNDING_INSTRUCTIONS,
                 input=[
                     {
                         "role": "user",
                         "content": [
-                            {"type": "input_text", "text": question},
+                            {"type": "input_text", "text": user_text},
                             {
                                 "type": "input_image",
                                 "image_url": image_data_url,

@@ -17,6 +17,10 @@ class InvalidQuestionError(VisionError):
     code = "invalid_question"
 
 
+class InvalidContextError(VisionError):
+    code = "invalid_context"
+
+
 class ImageError(VisionError):
     code = "image_error"
 

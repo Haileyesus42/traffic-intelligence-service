@@ -89,6 +89,7 @@ def test_successful_response_is_returned_with_model_and_request_shape() -> None:
     assert content[1]["type"] == "input_image"
     assert content[1]["image_url"] == IMAGE_DATA_URL
     assert content[1]["detail"] == "low"
+    assert "Never invent" in call["instructions"]
 
 
 def test_missing_api_key_fails_clearly_without_calling_network() -> None:
@@ -160,3 +161,27 @@ def test_unknown_openai_error_is_mapped_to_provider_error() -> None:
         _client(error=OpenAIError("unexpected")).analyze(
             image_data_url=IMAGE_DATA_URL, question=QUESTION
         )
+
+
+def test_context_and_grounding_instructions_are_sent() -> None:
+    fake = FakeOpenAI(
+        response=SimpleNamespace(output_text="Blue Nile Falls.", model="gpt-6.3-astra")
+    )
+    provider = OpenAIModelClient(
+        api_key="sk-test-key",
+        model="gpt-6.3-astra",
+        client=fake,
+    )
+
+    provider.analyze(
+        image_data_url=IMAGE_DATA_URL,
+        question="What is this place?",
+        context="Near Bahir Dar, Ethiopia",
+    )
+
+    call = fake.responses.calls[0]
+    assert "Never invent" in call["instructions"]
+    text = call["input"][0]["content"][0]["text"]
+    assert text.startswith("What is this place?")
+    assert "Additional context from the user:" in text
+    assert "Near Bahir Dar, Ethiopia" in text

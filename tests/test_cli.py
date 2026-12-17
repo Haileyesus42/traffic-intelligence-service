@@ -27,8 +27,15 @@ class FakeEngine:
         self._error = error
         self.calls: list[dict[str, Any]] = []
 
-    def analyze(self, image: bytes, question: str) -> VisionResult:
-        self.calls.append({"image": image, "question": question})
+    def analyze(
+        self,
+        image: bytes,
+        question: str,
+        context: str | None = None,
+    ) -> VisionResult:
+        self.calls.append(
+            {"image": image, "question": question, "context": context}
+        )
         if self._error is not None:
             raise self._error
         assert self._result is not None
@@ -122,3 +129,23 @@ def test_question_is_prompted_when_omitted(tmp_path: Path, capsys, monkeypatch) 
 
     assert exit_code == 0
     assert engine.calls[0]["question"] == "Describe the image."
+
+
+def test_context_flag_is_forwarded(tmp_path: Path) -> None:
+    image_path = write_png(tmp_path / "photo.png")
+    engine = FakeEngine(result=sample_result())
+
+    exit_code = main(
+        [
+            "--image",
+            str(image_path),
+            "--question",
+            "What is this place?",
+            "--context",
+            "Near Bahir Dar, Ethiopia",
+        ],
+        engine=engine,
+    )
+
+    assert exit_code == 0
+    assert engine.calls[0]["context"] == "Near Bahir Dar, Ethiopia"

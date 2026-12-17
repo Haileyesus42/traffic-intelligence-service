@@ -11,7 +11,7 @@ import logging
 import time
 from typing import Callable
 
-from .errors import InvalidQuestionError
+from .errors import InvalidContextError, InvalidQuestionError
 from .image_processor import ImageProcessor
 from .models import ImageMetadata, VisionResult
 from .providers.base import ModelClient
@@ -19,6 +19,7 @@ from .providers.base import ModelClient
 logger = logging.getLogger(__name__)
 
 MAX_QUESTION_LENGTH = 2000
+MAX_CONTEXT_LENGTH = 500
 
 
 class VisionEngine:
@@ -39,19 +40,27 @@ class VisionEngine:
     def model(self) -> str:
         return self._provider.model
 
-    def analyze(self, image: bytes, question: str) -> VisionResult:
+    def analyze(
+        self,
+        image: bytes,
+        question: str,
+        context: str | None = None,
+    ) -> VisionResult:
         """Validate, preprocess, analyze and return a structured result.
 
-        Provider errors (timeout, auth, rate limit, etc.) are allowed to
-        propagate as domain errors in :mod:`app.vision.errors`.
+        ``context`` is optional user-supplied grounding such as a location or
+        event description. Provider errors (timeout, auth, rate limit, etc.)
+        are allowed to propagate as domain errors in :mod:`app.vision.errors`.
         """
         normalized_question = self._validate_question(question)
+        normalized_context = self._validate_context(context)
         started = self._clock()
 
         processed = self._image_processor.process(image)
         answer = self._provider.analyze(
             image_data_url=processed.to_data_url(),
             question=normalized_question,
+            context=normalized_context,
         )
 
         elapsed_ms = max(0, int(round((self._clock() - started) * 1000)))
@@ -89,5 +98,20 @@ class VisionEngine:
         if len(normalized) > MAX_QUESTION_LENGTH:
             raise InvalidQuestionError(
                 f"The question must be at most {MAX_QUESTION_LENGTH} characters."
+            )
+        return normalized
+
+    @staticmethod
+    def _validate_context(context: str | None) -> str | None:
+        if context is None:
+            return None
+        if not isinstance(context, str):
+            raise InvalidContextError("The context must be text.")
+        normalized = context.strip()
+        if not normalized:
+            return None
+        if len(normalized) > MAX_CONTEXT_LENGTH:
+            raise InvalidContextError(
+                f"Context must be at most {MAX_CONTEXT_LENGTH} characters."
             )
         return normalized

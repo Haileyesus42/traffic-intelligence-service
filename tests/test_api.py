@@ -35,8 +35,20 @@ class FakeProvider:
         self.error = error
         self.calls: list[dict[str, Any]] = []
 
-    def analyze(self, *, image_data_url: str, question: str) -> ModelAnswer:
-        self.calls.append({"image_data_url": image_data_url, "question": question})
+    def analyze(
+        self,
+        *,
+        image_data_url: str,
+        question: str,
+        context: str | None = None,
+    ) -> ModelAnswer:
+        self.calls.append(
+            {
+                "image_data_url": image_data_url,
+                "question": question,
+                "context": context,
+            }
+        )
         if self.error is not None:
             raise self.error
         return ModelAnswer(answer="There is a blue rectangle.", model=self.model)
@@ -107,6 +119,7 @@ def test_successful_analysis_returns_answer_and_image_metadata() -> None:
     assert body["image"]["format"] == "PNG"
     assert (body["image"]["width"], body["image"]["height"]) == (24, 16)
     assert provider.calls[0]["question"] == "What colour is it?"
+    assert provider.calls[0]["context"] is None
 
 
 def test_missing_image_returns_400() -> None:
@@ -228,3 +241,32 @@ def test_static_assets_are_served() -> None:
 
     assert client.get("/style.css").status_code == 200
     assert client.get("/app.js").status_code == 200
+
+
+def test_optional_context_is_forwarded_to_the_provider() -> None:
+    client, provider = make_client()
+
+    response = client.post(
+        "/api/v1/vision/analyze",
+        files={"image": ("photo.png", make_image(), "image/png")},
+        data={
+            "question": "What is this place?",
+            "context": "Near Bahir Dar, Ethiopia",
+        },
+    )
+
+    assert response.status_code == 200
+    assert provider.calls[0]["context"] == "Near Bahir Dar, Ethiopia"
+
+
+def test_overlong_context_returns_400() -> None:
+    client, _ = make_client()
+
+    response = client.post(
+        "/api/v1/vision/analyze",
+        files={"image": ("photo.png", make_image(), "image/png")},
+        data={"question": "What is this?", "context": "x" * 501},
+    )
+
+    assert response.status_code == 400
+    assert response.json()["code"] == "invalid_context"

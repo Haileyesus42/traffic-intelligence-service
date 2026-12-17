@@ -33,6 +33,10 @@ def get_app_settings(request: Request) -> Settings:
 def analyze(
     image: UploadFile | None = File(default=None, description="JPEG, PNG or WebP image"),
     question: str | None = Form(default=None, description="Question about the image"),
+    context: str | None = Form(
+        default=None,
+        description="Optional grounding such as a location or event description",
+    ),
     engine: VisionEngine = Depends(get_vision_engine),
     settings: Settings = Depends(get_app_settings),
 ) -> VisionResult:
@@ -60,4 +64,4 @@ def analyze(
     if not raw:
         raise InvalidImageError("The uploaded image is empty.")
 
-    return engine.analyze(raw, question)
+    return engine.analyze(raw, question, context=context)

@@ -60,8 +60,9 @@ Shared building blocks:
    oversized upload **before** reading the body into memory.
 4. The route reads at most `MAX_IMAGE_BYTES + 1` bytes, so an oversized stream
    cannot be buffered indefinitely.
-5. `VisionEngine.analyze(raw_bytes, question)`:
+5. `VisionEngine.analyze(raw_bytes, question, context)`:
    - validates and normalizes the question (non-empty, length bound);
+   - validates the optional context (max 500 characters, blank becomes `None`);
    - starts the latency clock;
    - asks `ImageProcessor` to validate and preprocess the image;
    - builds a base64 data URL from the normalized bytes;
@@ -75,7 +76,8 @@ Shared building blocks:
 
 1. The CLI checks that the path exists, is a regular file and is within the
    byte limit.
-2. It reads the file and calls the **same** `VisionEngine.analyze`.
+2. It reads the file and calls the **same** `VisionEngine.analyze`, optionally
+   with `--context`.
 3. It prints either a human-readable block or JSON.
 
 The CLI's only extra responsibility is local path handling; it does not
@@ -130,14 +132,16 @@ with `base_url="https://api.deepseek.com"` and the configured model id (default
 shape is the OpenAI-compatible Responses format accepted by DeepSeek:
 
 ```python
-# DeepSeek base URL and model come from Settings
+# DeepSeek base URL and model come from Settings.
+# user_text is the question, or the question plus optional user context.
 client.responses.create(
     model=settings.vision_model,
+    instructions=GROUNDING_INSTRUCTIONS,
     input=[
         {
             "role": "user",
             "content": [
-                {"type": "input_text", "text": question},
+                {"type": "input_text", "text": user_text},
                 {
                     "type": "input_image",
                     "image_url": image_data_url,
@@ -148,6 +152,14 @@ client.responses.create(
     ],
 )
 ```
+
+`GROUNDING_INSTRUCTIONS` is a fixed system instruction that tells the model to
+answer from the image and supplied context, avoid inventing place/person/product
+names, and state uncertainty rather than guess. The optional context is placed
+in the **user** message, not the system instruction, so it cannot replace the
+grounding rules. A vision model without location context can confuse visually
+similar landmarks; context is the current grounding mechanism, and prompt rules
+reduce but do not eliminate overconfident identification.
 
 The answer is read from `response.output_text`. The model identifier returned
 by the provider is reported back; if it is absent, the configured model name is
@@ -232,6 +244,9 @@ and update the engine behind the same interface.
   logged or returned. `/health` exposes only whether it is configured.
 - **Sanitized errors.** Unexpected exceptions return a generic `500`; stack
   traces stay in server logs.
+- **Safe model-output rendering.** The web UI HTML-escapes model text before
+  applying a small Markdown subset (bold, italic, inline code, lists), so model
+  output cannot inject HTML.
 - **Git hygiene.** `.env`, `.venv`, caches and uploads are ignored.
 
 This is a lab project: it has no user authentication, per-user quotas or

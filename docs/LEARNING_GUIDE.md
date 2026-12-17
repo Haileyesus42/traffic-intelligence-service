@@ -196,11 +196,33 @@ The configured model is sent explicitly. If it is unavailable, the request
 fails; the code never quietly tries a different model. That protects accuracy
 and cost expectations.
 
+### 4.6 Grounding: context and uncertainty
+
+A vision model only sees pixels. Ask "what is this place?" about a wide
+waterfall and it may confidently name a different waterfall that looks similar.
+That is not a code bug; it is a limitation of visual-only identification.
+
+Two cheap improvements are implemented:
+
+1. **Optional context**: the API, CLI and web UI accept a `context` string
+   (for example "Photo taken near Bahir Dar, Ethiopia"), which is appended to
+   the user message. The context is a hint, not proof; a wrong context can also
+   mislead.
+2. **Grounding instruction**: a fixed `instructions` string tells the model to
+   use only the image and supplied context, not to invent names, and to say when
+   it is uncertain. The instruction is system-level; user context is placed in
+   the user message so it cannot replace the rules.
+
+Prompting reduces overconfident guesses but does not eliminate them. For a
+production travel product, combine the image with real location data, Places
+lookups, or a retrieval step rather than asking the model to guess a landmark
+name from a photo alone.
+
 ## 5. Orchestration (`app/vision/engine.py`)
 
-`VisionEngine.analyze(image, question)` does five things in order:
+`VisionEngine.analyze(image, question, context=None)` does five things in order:
 
-1. validate/normalize the question;
+1. validate/normalize the question and optional context;
 2. start a `perf_counter` timer;
 3. run `ImageProcessor.process`;
 4. build the data URL and call the provider;
@@ -290,10 +312,14 @@ The page is HTML + CSS + one small JavaScript file.
    an object URL for the preview. `URL.revokeObjectURL` is called when the
    preview is replaced or cleared, avoiding leaked memory.
 3. The analyze button stays disabled until both a file and a question exist.
+   The optional context field is sent only when non-empty.
 4. `fetch` posts `FormData` to the API. It does not set `Content-Type` manually;
    the browser adds the multipart boundary.
-5. The response JSON is rendered with `textContent` (not `innerHTML`), so model
-   output is never interpreted as HTML.
+5. The answer is rendered as a small Markdown subset. This is done **safely**:
+   `escapeHtml` runs first, then only known bold/italic/code/list formatting is
+   added. Never pass raw model text to `innerHTML`. Escaping before formatting
+   lets the UI show `**bold**` and bullets without allowing an injected
+   `<script>` tag or HTML.
 6. Errors use a visible alert region; result and error display are separate.
 7. The loading state disables the button and shows a spinner. `finally` always
    clears it, even if the request fails.
@@ -398,6 +424,11 @@ and on-device capture without rewriting this layer.
 - **Input image / input text:** the content parts in a Responses request.
 - **Data URL:** a `data:<mime>;base64,<bytes>` string that embeds a file in a
   request.
+- **Grounding:** supplying extra context (location, event, caption) so a model's
+  answer is tied to reality rather than guessed from pixels alone.
+- **System instruction:** a fixed instruction supplied separately from the
+  user's message (here the `instructions` field). It sets behavioural rules; the
+  user's question and context are kept in the user message.
 - **Inference:** one model execution producing an answer; this is what costs
   money.
 - **Token:** a unit of model input/output used for billing and limits; images
