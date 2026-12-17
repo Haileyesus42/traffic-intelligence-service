@@ -1,0 +1,267 @@
+# Architecture — Umojee Vision Assistant
+
+This document explains how the pieces fit together and why the design is
+structured this way. It focuses on the image pipeline, API communication, model
+integration and the extension points for future wearable input.
+
+## 1. Design goals
+
+1. The visual intelligence component must be reusable outside any single UI.
+2. The cloud provider must be replaceable without rewriting orchestration.
+3. A photograph must be validated before it reaches a paid API.
+4. No uploaded image should be stored by this application.
+5. The engine must not know whether the image came from a phone, glasses, a
+   simulator or a file upload.
+6. The system must be small enough to understand and test completely.
+
+## 2. Component map
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│                         Interfaces                          │
+│  app/api/routes.py (FastAPI)      app/cli/main.py (terminal)│
+└───────────────┬──────────────────────────────┬──────────────┘
+                │                              │
+                └──────────────┬───────────────┘
+                               ▼
+                   app/vision/engine.py
+                   VisionEngine.analyze(bytes, question)
+                               │
+                 ┌─────────────┴──────────────┐
+                 ▼                            ▼
+     app/vision/image_processor.py   app/vision/providers/base.py
+     Pillow validation/preprocessing  ModelClient (protocol)
+                 │                            │
+                 ▼                            ▼
+          ProcessedImage          app/vision/providers/openai_client.py
+          (bytes + metadata)              OpenAIModelClient
+                                             │
+                                             ▼
+                                    OpenAI Responses API
+```
+
+Shared building blocks:
+
+- `app/config.py` — `Settings`, environment parsing, `.env` loading.
+- `app/vision/errors.py` — domain error hierarchy.
+- `app/vision/models.py` — Pydantic response/health models.
+- `app/vision/factory.py` — builds the default engine from settings.
+
+## 3. Request lifecycle
+
+### Web / API
+
+1. Client sends `POST /api/v1/vision/analyze` as `multipart/form-data` with an
+   image file and a question.
+2. FastAPI binds the fields. `get_app_settings` and `get_vision_engine` are
+   dependency-injected from `app.state`.
+3. The route rejects a missing upload, missing/blank question or declared
+   oversized upload **before** reading the body into memory.
+4. The route reads at most `MAX_IMAGE_BYTES + 1` bytes, so an oversized stream
+   cannot be buffered indefinitely.
+5. `VisionEngine.analyze(raw_bytes, question)`:
+   - validates and normalizes the question (non-empty, length bound);
+   - starts the latency clock;
+   - asks `ImageProcessor` to validate and preprocess the image;
+   - builds a base64 data URL from the normalized bytes;
+   - calls the configured `ModelClient`;
+   - returns a `VisionResult` with metadata and latency.
+6. Provider-specific failures are raised as domain errors and translated to
+   HTTP responses by the exception handlers in `app/main.py`.
+7. The response contains no stack trace, file path or API key.
+
+### CLI
+
+1. The CLI checks that the path exists, is a regular file and is within the
+   byte limit.
+2. It reads the file and calls the **same** `VisionEngine.analyze`.
+3. It prints either a human-readable block or JSON.
+
+The CLI's only extra responsibility is local path handling; it does not
+duplicate validation or provider logic.
+
+## 4. Image-processing workflow
+
+`app/vision/image_processor.py` receives `bytes`, never a filesystem path.
+
+1. **Byte checks** — empty input and `len(raw) > MAX_IMAGE_BYTES` fail early.
+2. **Structural validation** — Pillow opens the file; `verify()` checks the
+   container structure on its own handle (Pillow requires `verify()` to be the
+   first operation after opening).
+3. **Format detection** — the *actual* decoded format is checked against
+   `JPEG`, `PNG`, `WEBP`. A GIF renamed to `.png` is rejected by content.
+4. **Pixel bomb guard** — the declared width × height is compared with
+   `MAX_IMAGE_PIXELS`. `DecompressionBombWarning`/`Error` are converted into a
+   clean `ImageTooLargeError`.
+5. **Decode** — the image is loaded, so truncated or corrupt pixel data fails.
+6. **Orientation** — EXIF orientation is applied with
+   `ImageOps.exif_transpose`. This matters for phone photographs, which often
+   store rotation in EXIF instead of rotating the pixels.
+7. **Mode normalization** — non-RGB JPEG variants are converted to RGB; PNG/WebP
+   alphabetic modes are preserved; alpha is flattened onto white only when a
+   JPEG output would otherwise lose it.
+8. **Size bound** — if the longest side exceeds `MAX_IMAGE_DIMENSION`, the image
+   is downscaled with Lanczos resampling, preserving aspect ratio. Smaller
+   images are never enlarged.
+9. **Re-encode** — the normalized image is re-encoded in its original format
+   (JPEG quality 90, WebP quality 90, lossless PNG with optimization). EXIF and
+   other metadata are not copied into the output.
+10. **Return** — `ProcessedImage` carries normalized bytes, media type,
+    dimensions, original dimensions/size, and whether resizing/orientation
+    correction occurred.
+
+These steps protect the provider from malformed inputs and protect the host
+from memory bombs, while keeping enough detail for questions about text and
+small objects.
+
+## 5. Model integration
+
+The provider receives a data URL:
+
+```
+data:image/jpeg;base64,<base64 of normalized bytes>
+```
+
+It builds a Responses API request of this shape:
+
+```python
+client.responses.create(
+    model=settings.vision_model,
+    input=[
+        {
+            "role": "user",
+            "content": [
+                {"type": "input_text", "text": question},
+                {
+                    "type": "input_image",
+                    "image_url": image_data_url,
+                    "detail": settings.vision_detail,
+                },
+            ],
+        }
+    ],
+)
+```
+
+The answer is read from `response.output_text`. The model identifier returned
+by the provider is reported back; if it is absent, the configured model name is
+used as a fallback label. The client never substitutes a different model or
+provider.
+
+The OpenAI SDK is created with the configured timeout and `max_retries=0`, so
+failures surface quickly and consistently. (Retries can be added later as an
+explicit policy.)
+
+### Error translation
+
+`OpenAIModelClient` catches SDK exceptions and raises domain errors from
+`app/vision/errors.py`. Callers never import `openai` exception types.
+
+| Provider condition | Domain error | HTTP status |
+|---|---|---|
+| Missing API key | `ProviderNotConfiguredError` | 503 |
+| Timeout | `ProviderTimeoutError` | 504 |
+| 401/403 / `AuthenticationError` | `ProviderAuthError` | 502 |
+| 429 / `RateLimitError` | `ProviderRateLimitError` | 429 |
+| Connection failure | `ProviderUnavailableError` | 502 |
+| 5xx / temporary failure | `ProviderUnavailableError` | 502 |
+| Empty or malformed answer | `ProviderResponseError` | 502 |
+| Other provider failure | `ProviderError` | 502 |
+
+Messages are safe for users. Provider exception text is not copied into the
+response, and keys are never logged.
+
+## 6. Replaceability and dependency injection
+
+`ModelClient` (`app/vision/providers/base.py`) is a tiny protocol:
+
+```python
+class ModelClient(Protocol):
+    @property
+    def model(self) -> str: ...
+    def analyze(self, *, image_data_url: str, question: str) -> ModelAnswer: ...
+```
+
+To add a provider:
+
+1. Implement `ModelClient` in a new module under `app/vision/providers/`.
+2. Translate that provider's failures into the domain errors.
+3. Change `build_engine` (or construct `VisionEngine` directly) to use it.
+
+No route, CLI or engine rewrite is required.
+
+At the FastAPI layer, `create_app(settings=..., engine=...)` accepts an engine
+instance. Tests use this to inject a fake provider. Routes resolve the engine
+and settings through `Depends`, which keeps HTTP concerns separate from
+business logic.
+
+## 7. Why the engine is synchronous
+
+The engine is a normal blocking function. OpenAI's SDK calls and Pillow work
+are I/O- and CPU-bound operations that are easier to reason about
+synchronously, and the CLI is inherently synchronous.
+
+FastAPI executes a plain `def` endpoint in its worker threadpool, so a slow
+provider call does not block the event loop. This avoids maintaining two
+engine variants (sync and async) and keeps CLI/API behaviour identical. If the
+project later needs high concurrency, convert the provider to an async client
+and update the engine behind the same interface.
+
+## 8. Security and privacy
+
+- **No path input through HTTP.** The API accepts only `UploadFile` bytes.
+- **Content validation.** Actual decoded format, not extension/MIME alone.
+- **Bounded processing.** Byte, dimension and pixel limits; decompression-bomb
+  handling; in-memory only.
+- **No retention.** Uploads are not written to disk or a database by this
+  service. They are still sent to the cloud provider and are subject to that
+  provider's data policies.
+- **Secret isolation.** `OPENAI_API_KEY` is read from the environment, never
+  logged or returned. `/health` exposes only whether it is configured.
+- **Sanitized errors.** Unexpected exceptions return a generic `500`; stack
+  traces stay in server logs.
+- **Git hygiene.** `.env`, `.venv`, caches and uploads are ignored.
+
+This is a lab project: it has no user authentication, per-user quotas or
+network rate limiting. It should not be exposed publicly as-is.
+
+## 9. Testing architecture
+
+- Unit tests for Pillow validation/processing generate images in memory.
+- Provider tests use a fake Responses client and construct real SDK exception
+  objects; no network calls occur.
+- Engine tests use a fake `ModelClient` and an injected clock.
+- API tests build an app with `create_app(settings=..., engine=...)` and use
+  `TestClient`; no paid request is made.
+- CLI tests invoke `main(argv, engine=fake)` and inspect exit codes/output.
+- The real integration test is skipped unless explicitly enabled and credentials
+  exist.
+
+This separation means the success path, every major failure class and the
+interfaces can be tested deterministically without spending credits.
+
+## 10. Future wearable extension points
+
+The engine boundary is `image_bytes + question`. That is intentional: future
+input sources should produce bytes, not bypass validation.
+
+Planned but **not implemented** in this project:
+
+- A `FrameSource` abstraction for a smartphone camera, Meta Wearables Device
+  Access Toolkit, simulator or other wearable.
+- A snapshot capture flow that hands bytes to the same `VisionEngine`.
+- Voice transcript capture that supplies the question, while this project's
+  text question remains the contract.
+- Latency/telemetry labels for the capture source (upload, phone, glasses) at
+  the interface edge, not inside the engine.
+
+Because the engine is independent of FastAPI and of file handling, replacing a
+file upload with a wearable frame requires a new interface adapter, not a
+change to image validation or provider communication.
+
+## 11. Deliberate non-goals
+
+No database, background queue, vector store, streaming transport, voice stack,
+LiveKit, Meta SDK, conversation memory or multi-image requests. These belong to
+later projects. Keeping them out makes the first visual component small,
+testable and easy to audit.

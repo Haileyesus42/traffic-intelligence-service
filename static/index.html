@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Umojee Vision Assistant</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <main class="shell">
+      <header class="hero">
+        <p class="eyebrow">Umojee Vision Engine &middot; Project 1</p>
+        <h1>Ask a photo a question.</h1>
+        <p class="lede">
+          Upload a JPEG, PNG or WebP image and ask in plain language. Images are
+          processed in memory and are not stored by this application.
+        </p>
+      </header>
+
+      <section class="card" aria-labelledby="upload-heading">
+        <h2 id="upload-heading"><span class="step">1</span> Choose an image</h2>
+        <label class="dropzone" id="dropzone" for="image-input">
+          <input
+            id="image-input"
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+          />
+          <span class="dropzone-title">Select or drop an image</span>
+          <span class="dropzone-hint">JPEG, PNG or WebP &middot; up to 10 MB</span>
+        </label>
+
+        <div id="preview-wrap" class="preview-wrap hidden">
+          <img id="preview" class="preview" alt="Preview of the selected image" />
+          <p id="preview-meta" class="preview-meta"></p>
+        </div>
+      </section>
+
+      <section class="card" aria-labelledby="question-heading">
+        <h2 id="question-heading"><span class="step">2</span> Ask a question</h2>
+        <label class="sr-only" for="question">Question about the image</label>
+        <textarea
+          id="question"
+          rows="3"
+          maxlength="2000"
+          placeholder="What is in this image? Read the text. Is this sign in Amharic?"
+        ></textarea>
+        <div class="actions">
+          <button id="analyze-btn" class="primary" type="button" disabled>
+            <span id="spinner" class="spinner hidden" aria-hidden="true"></span>
+            <span id="analyze-label">Analyze image</span>
+          </button>
+          <button id="clear-btn" class="ghost" type="button">Clear</button>
+        </div>
+      </section>
+
+      <section id="result-card" class="card result-card hidden" aria-live="polite">
+        <h2>Answer</h2>
+        <p id="answer" class="answer"></p>
+        <dl id="meta" class="meta"></dl>
+      </section>
+
+      <div id="error" class="error hidden" role="alert"></div>
+    </main>
+
+    <script src="/app.js"></script>
+  </body>
+</html>

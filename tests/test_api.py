@@ -1,0 +1,230 @@
+"""FastAPI endpoint tests using a fake provider (no paid API calls)."""
+
+from __future__ import annotations
+
+from io import BytesIO
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from app.config import Settings
+from app.main import create_app
+from app.vision.engine import VisionEngine
+from app.vision.errors import (
+    ProviderAuthError,
+    ProviderNotConfiguredError,
+    ProviderRateLimitError,
+    ProviderTimeoutError,
+)
+from app.vision.image_processor import ImageProcessor
+from app.vision.providers.base import ModelAnswer
+
+
+def make_image(fmt: str = "PNG", size: tuple[int, int] = (24, 16)) -> bytes:
+    buffer = BytesIO()
+    Image.new("RGB", size, (30, 120, 200)).save(buffer, format=fmt)
+    return buffer.getvalue()
+
+
+class FakeProvider:
+    model = "fake-vision-model"
+
+    def __init__(self, *, error: Exception | None = None) -> None:
+        self.error = error
+        self.calls: list[dict[str, Any]] = []
+
+    def analyze(self, *, image_data_url: str, question: str) -> ModelAnswer:
+        self.calls.append({"image_data_url": image_data_url, "question": question})
+        if self.error is not None:
+            raise self.error
+        return ModelAnswer(answer="There is a blue rectangle.", model=self.model)
+
+
+def make_client(
+    *,
+    provider: FakeProvider | None = None,
+    max_image_bytes: int = 10 * 1024 * 1024,
+    configured: bool = True,
+) -> tuple[TestClient, FakeProvider]:
+    fake = provider or FakeProvider()
+    settings = Settings(
+        openai_api_key="test-key" if configured else None,
+        vision_model="fake-vision-model",
+        max_image_bytes=max_image_bytes,
+    )
+    engine = VisionEngine(
+        provider=fake,
+        image_processor=ImageProcessor(
+            max_bytes=settings.max_image_bytes,
+            max_dimension=settings.max_image_dimension,
+            max_pixels=settings.max_image_pixels,
+        ),
+    )
+    app = create_app(settings=settings, engine=engine)
+    return TestClient(app, raise_server_exceptions=False), fake
+
+
+def test_health_reports_status_without_calling_provider() -> None:
+    client, provider = make_client()
+
+    response = client.get("/health")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "ok"
+    assert body["provider"] == "openai"
+    assert body["model"] == "fake-vision-model"
+    assert body["model_configured"] is True
+    assert provider.calls == []
+
+
+def test_health_reports_unconfigured_model() -> None:
+    client, _ = make_client(configured=False)
+
+    response = client.get("/health")
+
+    assert response.status_code == 200
+    assert response.json()["model_configured"] is False
+
+
+def test_successful_analysis_returns_answer_and_image_metadata() -> None:
+    client, provider = make_client()
+
+    response = client.post(
+        "/api/v1/vision/analyze",
+        files={"image": ("photo.png", make_image(), "image/png")},
+        data={"question": "What colour is it?"},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "success"
+    assert body["answer"] == "There is a blue rectangle."
+    assert body["model"] == "fake-vision-model"
+    assert isinstance(body["latency_ms"], int) and body["latency_ms"] >= 0
+    assert body["image"]["format"] == "PNG"
+    assert (body["image"]["width"], body["image"]["height"]) == (24, 16)
+    assert provider.calls[0]["question"] == "What colour is it?"
+
+
+def test_missing_image_returns_400() -> None:
+    client, _ = make_client()
+
+    response = client.post(
+        "/api/v1/vision/analyze",
+        data={"question": "What is this?"},
+    )
+
+    assert response.status_code == 400
+    assert response.json()["code"] == "invalid_image"
+
+
+def test_missing_question_returns_400() -> None:
+    client, _ = make_client()
+
+    response = client.post(
+        "/api/v1/vision/analyze",
+        files={"image": ("photo.png", make_image(), "image/png")},
+    )
+
+    assert response.status_code == 400
+    assert response.json()["code"] == "invalid_question"
+
+
+def test_empty_question_returns_400() -> None:
+    client, _ = make_client()
+
+    response = client.post(
+        "/api/v1/vision/analyze",
+        files={"image": ("photo.png", make_image(), "image/png")},
+        data={"question": "   "},
+    )
+
+    assert response.status_code == 400
+    assert response.json()["code"] == "invalid_question"
+
+
+def test_invalid_image_content_returns_400() -> None:
+    client, _ = make_client()
+
+    response = client.post(
+        "/api/v1/vision/analyze",
+        files={"image": ("photo.png", b"not an image", "image/png")},
+        data={"question": "What is this?"},
+    )
+
+    assert response.status_code == 400
+    assert response.json()["code"] == "invalid_image"
+
+
+def test_unsupported_format_returns_415() -> None:
+    client, _ = make_client()
+
+    response = client.post(
+        "/api/v1/vision/analyze",
+        files={"image": ("photo.gif", make_image("GIF", (8, 8)), "image/gif")},
+        data={"question": "What is this?"},
+    )
+
+    assert response.status_code == 415
+    assert response.json()["code"] == "unsupported_image"
+
+
+def test_oversized_upload_returns_413() -> None:
+    client, _ = make_client(max_image_bytes=100)
+
+    response = client.post(
+        "/api/v1/vision/analyze",
+        files={"image": ("big.png", b"x" * 200, "image/png")},
+        data={"question": "What is this?"},
+    )
+
+    assert response.status_code == 413
+    assert response.json()["code"] == "image_too_large"
+
+
+@pytest.mark.parametrize(
+    ("error", "status", "code"),
+    [
+        (ProviderTimeoutError("timed out"), 504, "provider_timeout"),
+        (ProviderAuthError("bad credentials"), 502, "provider_auth_error"),
+        (ProviderRateLimitError("rate limited"), 429, "provider_rate_limit"),
+        (ProviderNotConfiguredError("not configured"), 503, "provider_not_configured"),
+        (RuntimeError("boom with internal detail"), 500, "internal_error"),
+    ],
+)
+def test_provider_and_unexpected_failures_are_mapped(
+    error: Exception, status: int, code: str
+) -> None:
+    client, _ = make_client(provider=FakeProvider(error=error))
+
+    response = client.post(
+        "/api/v1/vision/analyze",
+        files={"image": ("photo.png", make_image(), "image/png")},
+        data={"question": "What is this?"},
+    )
+
+    assert response.status_code == status
+    body = response.json()
+    assert body["code"] == code
+    assert "boom with internal detail" not in body["message"]
+    assert "Traceback" not in body["message"]
+
+
+def test_web_interface_is_served() -> None:
+    client, _ = make_client()
+
+    response = client.get("/")
+
+    assert response.status_code == 200
+    assert "text/html" in response.headers["content-type"]
+    assert "Umojee Vision Assistant" in response.text
+
+
+def test_static_assets_are_served() -> None:
+    client, _ = make_client()
+
+    assert client.get("/style.css").status_code == 200
+    assert client.get("/app.js").status_code == 200
