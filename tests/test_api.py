@@ -28,6 +28,23 @@ def make_image(fmt: str = "PNG", size: tuple[int, int] = (24, 16)) -> bytes:
     return buffer.getvalue()
 
 
+class FakeLocationResolver:
+    def __init__(self, hint: str | None = "Approximate location inferred from the request IP: Test City, Testland.") -> None:
+        self.hint = hint
+        self.calls: list[dict[str, Any]] = []
+
+    def resolve_for_client(
+        self,
+        ip: str | None,
+        *,
+        allow_server_fallback: bool = False,
+    ) -> str | None:
+        self.calls.append(
+            {"ip": ip, "allow_server_fallback": allow_server_fallback}
+        )
+        return self.hint
+
+
 class FakeProvider:
     model = "fake-vision-model"
 
@@ -59,12 +76,17 @@ def make_client(
     provider: FakeProvider | None = None,
     max_image_bytes: int = 10 * 1024 * 1024,
     configured: bool = True,
+    location_resolver: Any | None = None,
+    ip_location_enabled: bool = False,
+    trust_proxy_headers: bool = False,
 ) -> tuple[TestClient, FakeProvider]:
     fake = provider or FakeProvider()
     settings = Settings(
         deepseek_api_key="test-key" if configured else None,
         vision_model="fake-vision-model",
         max_image_bytes=max_image_bytes,
+        ip_location_enabled=ip_location_enabled,
+        trust_proxy_headers=trust_proxy_headers,
     )
     engine = VisionEngine(
         provider=fake,
@@ -74,7 +96,11 @@ def make_client(
             max_pixels=settings.max_image_pixels,
         ),
     )
-    app = create_app(settings=settings, engine=engine)
+    app = create_app(
+        settings=settings,
+        engine=engine,
+        location_resolver=location_resolver,
+    )
     return TestClient(app, raise_server_exceptions=False), fake
 
 
@@ -270,3 +296,89 @@ def test_overlong_context_returns_400() -> None:
 
     assert response.status_code == 400
     assert response.json()["code"] == "invalid_context"
+
+
+def test_automatic_ip_location_is_used_when_no_context_is_sent() -> None:
+    resolver = FakeLocationResolver("Approximate location inferred from the request IP: Bahir Dar, Ethiopia.")
+    client, provider = make_client(
+        location_resolver=resolver,
+        ip_location_enabled=True,
+        trust_proxy_headers=True,
+    )
+
+    response = client.post(
+        "/api/v1/vision/analyze",
+        files={"image": ("photo.png", make_image(), "image/png")},
+        data={"question": "What is this place?"},
+        headers={"X-Forwarded-For": "8.8.8.8, 10.0.0.1"},
+    )
+
+    assert response.status_code == 200
+    assert resolver.calls == [
+        {"ip": "8.8.8.8", "allow_server_fallback": True}
+    ]
+    assert provider.calls[0]["context"] == (
+        "Approximate location inferred from the request IP: Bahir Dar, Ethiopia."
+    )
+    assert response.json()["context_used"].endswith("Bahir Dar, Ethiopia.")
+
+
+def test_explicit_context_overrides_ip_location() -> None:
+    resolver = FakeLocationResolver()
+    client, provider = make_client(
+        location_resolver=resolver,
+        ip_location_enabled=True,
+        trust_proxy_headers=True,
+    )
+
+    response = client.post(
+        "/api/v1/vision/analyze",
+        files={"image": ("photo.png", make_image(), "image/png")},
+        data={
+            "question": "What is this place?",
+            "context": "Precise GPS location from the phone app",
+        },
+        headers={"X-Forwarded-For": "8.8.8.8"},
+    )
+
+    assert response.status_code == 200
+    assert resolver.calls == []
+    assert provider.calls[0]["context"] == "Precise GPS location from the phone app"
+
+
+def test_location_lookup_failure_does_not_fail_the_analysis() -> None:
+    resolver = FakeLocationResolver(hint=None)
+    client, provider = make_client(
+        location_resolver=resolver,
+        ip_location_enabled=True,
+        trust_proxy_headers=True,
+    )
+
+    response = client.post(
+        "/api/v1/vision/analyze",
+        files={"image": ("photo.png", make_image(), "image/png")},
+        data={"question": "What is this place?"},
+        headers={"X-Forwarded-For": "8.8.8.8"},
+    )
+
+    assert response.status_code == 200
+    assert provider.calls[0]["context"] is None
+    assert response.json()["context_used"] is None
+
+
+def test_forwarded_header_is_ignored_unless_proxy_headers_are_trusted() -> None:
+    resolver = FakeLocationResolver()
+    client, _ = make_client(
+        location_resolver=resolver,
+        ip_location_enabled=True,
+        trust_proxy_headers=False,
+    )
+
+    client.post(
+        "/api/v1/vision/analyze",
+        files={"image": ("photo.png", make_image(), "image/png")},
+        data={"question": "What is this place?"},
+        headers={"X-Forwarded-For": "8.8.8.8"},
+    )
+
+    assert resolver.calls[0]["ip"] != "8.8.8.8"

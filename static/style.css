@@ -183,38 +183,14 @@ textarea {
 }
 
 textarea:focus-visible,
-.context-input:focus-visible,
 button:focus-visible,
 .dropzone:focus-within {
   outline: 3px solid color-mix(in srgb, var(--accent) 40%, transparent);
   outline-offset: 2px;
 }
 
-.context-input {
-  display: block;
-  width: 100%;
-  padding: 11px 14px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--bg);
-  color: var(--text);
-  font: inherit;
-}
-
-.field-label {
-  display: block;
-  margin: 16px 0 6px;
-  font-size: 0.9rem;
-  font-weight: 650;
-}
-
-.field-label span {
-  color: var(--muted);
-  font-weight: 500;
-}
-
 .field-hint {
-  margin: 6px 0 0;
+  margin: 8px 0 0;
   color: var(--muted);
   font-size: 0.8rem;
 }

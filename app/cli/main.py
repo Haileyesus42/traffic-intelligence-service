@@ -13,9 +13,12 @@ from pathlib import Path
 from typing import Sequence
 
 from app.config import get_settings
+from app.location import IpLocationResolver, build_location_resolver
 from app.vision.factory import build_engine
 from app.vision.engine import VisionEngine
 from app.vision.errors import VisionError
+
+_UNSET = object()
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -34,7 +37,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--context",
-        help="Optional context such as a location or event description.",
+        help="Optional precise location/context override (for developer testing).",
+    )
+    parser.add_argument(
+        "--no-location",
+        action="store_true",
+        help="Do not infer approximate location from the machine's public IP.",
     )
     parser.add_argument(
         "--json",
@@ -48,6 +56,7 @@ def main(
     argv: Sequence[str] | None = None,
     *,
     engine: VisionEngine | None = None,
+    location_resolver: IpLocationResolver | None | object = _UNSET,
 ) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -76,11 +85,26 @@ def main(
             print("\nError: no question provided.", file=sys.stderr)
             return 1
 
+    resolved_context = (
+        args.context.strip() if isinstance(args.context, str) and args.context.strip() else None
+    )
+    if resolved_context is None and not args.no_location:
+        resolver = (
+            build_location_resolver(settings)
+            if location_resolver is _UNSET
+            else location_resolver
+        )
+        if resolver is not None:
+            resolved_context = resolver.resolve_for_client(
+                None,
+                allow_server_fallback=settings.ip_location_fallback_to_server,
+            )
+
     try:
         result = vision_engine.analyze(
             image_path.read_bytes(),
             question,
-            context=args.context,
+            context=resolved_context,
         )
     except VisionError as exc:
         print(f"Error: {exc}", file=sys.stderr)
@@ -96,6 +120,8 @@ def main(
         print("Answer:")
         print(result.answer)
         print()
+        if result.context_used:
+            print(f"Context: {result.context_used}")
         print(f"Model: {result.model}")
         print(f"Latency: {result.latency_ms} ms")
         print(

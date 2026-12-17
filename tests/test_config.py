@@ -62,3 +62,29 @@ def test_invalid_provider_is_rejected() -> None:
 def test_invalid_number_is_rejected() -> None:
     with pytest.raises(ConfigurationError):
         Settings.from_env({"MAX_IMAGE_BYTES": "not-a-number"})
+
+
+def test_ip_location_settings_parse_from_environment() -> None:
+    settings = Settings.from_env(
+        {
+            "IP_LOCATION_ENABLED": "false",
+            "TRUST_PROXY_HEADERS": "true",
+            "IP_LOCATION_ENDPOINT": "https://geo.example.test/{ip}",
+            "IP_LOCATION_FALLBACK_TO_SERVER": "0",
+        }
+    )
+
+    assert settings.ip_location_enabled is False
+    assert settings.trust_proxy_headers is True
+    assert settings.ip_location_endpoint == "https://geo.example.test/{ip}"
+    assert settings.ip_location_fallback_to_server is False
+
+
+def test_ip_location_endpoint_requires_an_ip_placeholder() -> None:
+    with pytest.raises(ConfigurationError):
+        Settings.from_env({"IP_LOCATION_ENDPOINT": "https://geo.example.test/json"})
+
+
+def test_invalid_boolean_is_rejected() -> None:
+    with pytest.raises(ConfigurationError):
+        Settings.from_env({"IP_LOCATION_ENABLED": "maybe"})

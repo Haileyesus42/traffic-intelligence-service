@@ -81,6 +81,7 @@ def test_successful_analysis_returns_structured_result() -> None:
     assert result.image.original_width == 40
     assert provider.calls[0]["question"] == "What colour is this?"
     assert provider.calls[0]["context"] is None
+    assert result.context_used is None
     assert provider.calls[0]["image_data_url"].startswith("data:image/png;base64,")
 
 
@@ -155,13 +156,14 @@ def test_context_is_normalized_and_passed_to_provider() -> None:
     provider = FakeProvider()
     engine = make_engine(provider)
 
-    engine.analyze(
+    result = engine.analyze(
         make_png(),
         "What is this place?",
         context="  Near Bahir Dar, Ethiopia  ",
     )
 
     assert provider.calls[0]["context"] == "Near Bahir Dar, Ethiopia"
+    assert result.context_used == "Near Bahir Dar, Ethiopia"
 
 
 def test_blank_context_is_treated_as_none() -> None:

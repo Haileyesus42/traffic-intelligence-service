@@ -74,6 +74,7 @@ class VisionEngine:
             answer=answer.answer,
             model=answer.model,
             latency_ms=elapsed_ms,
+            context_used=normalized_context,
             image=ImageMetadata(
                 format=processed.format,
                 width=processed.width,

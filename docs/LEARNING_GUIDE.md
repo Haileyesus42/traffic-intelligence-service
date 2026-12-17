@@ -196,27 +196,37 @@ The configured model is sent explicitly. If it is unavailable, the request
 fails; the code never quietly tries a different model. That protects accuracy
 and cost expectations.
 
-### 4.6 Grounding: context and uncertainty
+### 4.6 Grounding without asking the user: IP location
 
 A vision model only sees pixels. Ask "what is this place?" about a wide
 waterfall and it may confidently name a different waterfall that looks similar.
-That is not a code bug; it is a limitation of visual-only identification.
+Asking a glasses wearer to type context is not acceptable, so the API infers a
+coarse location automatically from the request's client IP.
 
-Two cheap improvements are implemented:
+Flow:
 
-1. **Optional context**: the API, CLI and web UI accept a `context` string
-   (for example "Photo taken near Bahir Dar, Ethiopia"), which is appended to
-   the user message. The context is a hint, not proof; a wrong context can also
-   mislead.
-2. **Grounding instruction**: a fixed `instructions` string tells the model to
-   use only the image and supplied context, not to invent names, and to say when
-   it is uncertain. The instruction is system-level; user context is placed in
-   the user message so it cannot replace the rules.
+1. If a trusted client sends an explicit `context` (future precise GPS), use it.
+2. Otherwise read the client IP. `X-Forwarded-For` is used only when
+   `TRUST_PROXY_HEADERS=true` behind a trusted proxy that overwrites it;
+   otherwise a client could spoof its own hint.
+3. Public IPs are looked up over HTTPS (default `https://ipwho.is/{ip}`) and
+   reduced to "City, Region, Country". Private/loopback addresses are never sent
+   to the provider.
+4. For local development, loopback/private clients can fall back to the server's
+   own public IP (`IP_LOCATION_FALLBACK_TO_SERVER=true`), so testing on
+   `127.0.0.1` still produces a hint. That is the server's location, not
+   necessarily the user's; disable it in real deployments.
+5. The hint is cached in memory by a SHA-256 hash of the IP, not the raw IP, and
+   is reported back as `context_used`. Lookup failures are non-fatal.
+6. A fixed system instruction still tells the model to use only the image and
+   supplied context, avoid inventing names, and state uncertainty.
 
-Prompting reduces overconfident guesses but does not eliminate them. For a
-production travel product, combine the image with real location data, Places
-lookups, or a retrieval step rather than asking the model to guess a landmark
-name from a photo alone.
+Privacy trade-off: the geolocation provider necessarily receives the public IP.
+The raw IP is not logged here, and `IP_LOCATION_ENABLED=false` disables the whole
+feature. IP location is city/country-level and can be wrong on mobile carriers
+or VPNs. For production travel use, combine it with precise device location and
+Places/retrieval data rather than treating it as GPS. Prompting reduces
+overconfident guesses but does not eliminate them.
 
 ## 5. Orchestration (`app/vision/engine.py`)
 
@@ -295,6 +305,8 @@ The CLI is a thin adapter:
 - parse arguments;
 - check local path existence/type/size;
 - optionally prompt for a question;
+- resolve approximate location from the machine's public IP (or skip with
+  `--no-location`); `--context` is an explicit developer override;
 - call the same `VisionEngine`;
 - print a readable result or JSON.
 
@@ -312,10 +324,11 @@ The page is HTML + CSS + one small JavaScript file.
    an object URL for the preview. `URL.revokeObjectURL` is called when the
    preview is replaced or cleared, avoiding leaked memory.
 3. The analyze button stays disabled until both a file and a question exist.
-   The optional context field is sent only when non-empty.
+   There is no context input: location is inferred server-side.
 4. `fetch` posts `FormData` to the API. It does not set `Content-Type` manually;
    the browser adds the multipart boundary.
-5. The answer is rendered as a small Markdown subset. This is done **safely**:
+5. The answer and the automatic `context_used` hint are displayed; the hint is
+   shown under "Context". The answer is rendered as a small Markdown subset. This is done **safely**:
    `escapeHtml` runs first, then only known bold/italic/code/list formatting is
    added. Never pass raw model text to `innerHTML`. Escaping before formatting
    lets the UI show `**bold**` and bullets without allowing an injected
@@ -339,6 +352,11 @@ Three techniques are used together:
 3. **Inject the engine into the app.** `create_app(settings, engine)` lets API
    tests exercise routing, upload handling and HTTP status mapping without
    network calls.
+
+IP-location tests use `httpx.MockTransport` for deterministic responses and
+cover private-IP skipping, caching, failures and the local server fallback. The
+API tests inject a fake location resolver so no test makes a live geolocation or
+paid vision call.
 
 The optional integration test is guarded by an environment flag so that a normal
 `pytest` run cannot accidentally spend money.
@@ -387,6 +405,15 @@ a good default. When you add a capture flow, make consent and retention explicit
 in the product, and remember that images are still sent to the cloud provider
 and subject to its policies.
 
+### Location without asking
+
+An audio-only wearable cannot present a "please type the location" form. IP
+location is a reasonable automatic fallback, but it is coarse. The API keeps an
+explicit `context` override so a future phone/glasses client can send precise
+device GPS; that field is for machine-to-machine use, not for the wearer to
+fill in. Design capture and location as automatic sensor inputs, while keeping
+them visible to the user where the product allows it.
+
 ### Cost and device constraints
 
 Glasses have limited battery and bandwidth. Sending a 12 MP image when a
@@ -426,6 +453,10 @@ and on-device capture without rewriting this layer.
   request.
 - **Grounding:** supplying extra context (location, event, caption) so a model's
   answer is tied to reality rather than guessed from pixels alone.
+- **IP geolocation:** estimating a coarse city/country from a public IP address;
+  not GPS, and easily wrong on carriers/VPNs.
+- **Trusted proxy:** a reverse proxy that overwrites `X-Forwarded-For` with the
+  real client address. Only then is that header safe to trust.
 - **System instruction:** a fixed instruction supplied separately from the
   user's message (here the `instructions` field). It sets behavioural rules; the
   user's question and context are kept in the user message.

@@ -25,6 +25,7 @@ class VisionResult(BaseModel):
     answer: str
     model: str
     latency_ms: int = Field(ge=0)
+    context_used: str | None = None
     image: ImageMetadata
 
 

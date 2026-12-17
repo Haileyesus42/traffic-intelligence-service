@@ -19,7 +19,7 @@ the visual-intelligence component in isolation before it is integrated into
 
 - Upload or select a JPEG, PNG or WebP image through a web page or the CLI.
 - Ask any natural-language question about the image.
-- Optionally supply context (for example a location or event) to ground the answer.
+- Infer approximate location automatically from the client IP (no user-entered context).
 - Send the processed image and question to the DeepSeek **Responses API** using
   the vision-capable `deepseek-flash` model.
 - Return a structured result: answer, model identifier, processing latency and
@@ -80,6 +80,7 @@ More detail: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 | DeepSeek adapter | `app/vision/providers/deepseek_client.py` | Default provider: DeepSeek base URL and `deepseek-flash` model. |
 | OpenAI adapter (optional) | `app/vision/providers/openai_client.py` | Optional provider using the same adapter. |
 | Vision engine | `app/vision/engine.py` | Validate question, preprocess image, call provider, measure latency, return structured result. |
+| IP location | `app/location.py` | Infer a coarse location hint from the client IP for grounding; private IPs are skipped and results are cached by hashed IP. |
 | Engine factory | `app/vision/factory.py` | Wire the selected provider from configuration (shared by API and CLI). |
 | API routes | `app/api/routes.py` | Upload handling, question validation, dependency injection. |
 | Application | `app/main.py` | FastAPI app, health endpoint, error handlers, static web UI. |
@@ -131,6 +132,13 @@ Copy `.env.example` to `.env`. Never commit `.env`; it is listed in
 | `MAX_IMAGE_BYTES` | `10485760` (10 MiB) | Maximum accepted upload size. |
 | `MAX_IMAGE_DIMENSION` | `2048` | Longest side after downscaling. |
 | `MAX_IMAGE_PIXELS` | `40000000` | Decoded-pixel safety limit. |
+| `IP_LOCATION_ENABLED` | `true` | Infer approximate location from the client IP. |
+| `IP_LOCATION_ENDPOINT` | `https://ipwho.is/{ip}` | HTTPS geolocation endpoint; must contain `{ip}`. |
+| `IP_LOCATION_TIMEOUT_SECONDS` | `3` | Location lookup timeout. |
+| `IP_LOCATION_CACHE_TTL_SECONDS` | `21600` | In-memory cache TTL, keyed by hashed IP. |
+| `IP_LOCATION_FALLBACK_TO_SERVER` | `true` | Local/private clients fall back to the server's public IP location (for localhost development). |
+| `IP_LOCATION_SELF_ENDPOINT` | `https://ipwho.is/` | Endpoint that locates the caller without an IP argument. |
+| `TRUST_PROXY_HEADERS` | `false` | Honour `X-Forwarded-For`; enable only behind a trusted proxy that overwrites it. |
 | `HOST` / `PORT` | `127.0.0.1` / `8000` | Server bind settings for `run.py`. |
 | `RUN_REAL_VISION_TEST` | `0` | Set to `1` to opt into the paid integration test. |
 
@@ -180,7 +188,7 @@ uvicorn app.main:app --host 127.0.0.1 --port 8000
 |---|---|---|
 | `image` | JPEG, PNG or WebP file | Yes |
 | `question` | text (max 2000 characters) | Yes |
-| `context` | optional grounding text, max 500 characters (location, event, clue) | No |
+| `context` | optional explicit grounding override, max 500 characters (for example precise GPS from a future phone app) | No |
 
 Successful response (`200`):
 
@@ -190,6 +198,7 @@ Successful response (`200`):
   "answer": "The sign says ...",
   "model": "deepseek-flash",
   "latency_ms": 1234,
+  "context_used": "Approximate location inferred from the request IP: Addis Ababa, Ethiopia. This is coarse and may be inaccurate.",
   "image": {
     "format": "PNG",
     "width": 1024,
@@ -226,6 +235,12 @@ Error response:
 `GET /health` returns liveness, the selected provider/model and whether a key is
 configured. It never calls the paid API.
 
+When no explicit `context` is sent, the API infers a coarse location from the
+request's client IP and includes the hint it used in `context_used`. If location
+is disabled or lookup fails, the request still succeeds with `context_used: null`.
+An explicit `context` always wins; that field exists for future precise GPS
+input from a phone/glasses client, not for end users to fill in.
+
 ---
 
 ## 7. Use the CLI
@@ -238,13 +253,15 @@ python -m app.cli.main \
   --question "What is in this image?"
 ```
 
-Add optional grounding context (very useful for place identification):
+The CLI also infers approximate location from the machine's public IP when
+available. `--context` remains an optional precise override for developer
+testing:
 
 ```bash
 python -m app.cli.main \
   --image photo.webp \
   --question "What is this place?" \
-  --context "Photo taken near Bahir Dar, Ethiopia"
+  --context "Precise location from GPS"
 ```
 
 Omit `--question` to be prompted interactively:
@@ -268,12 +285,15 @@ Exit codes: `0` success, `1` analysis/read error, `2` missing or invalid path.
 1. Open <http://127.0.0.1:8000/> (or the `PORT` you configured).
 2. Choose or drag a JPEG/PNG/WebP image. A preview appears.
 3. Type a question.
-4. Optionally type context such as “Photo taken near Bahir Dar, Ethiopia”.
-5. Press **Analyze image**.
-6. Read the answer, model, latency and image details. Simple Markdown (bold
-   text, bullet and numbered lists) is rendered safely; all model text is
-   HTML-escaped before any formatting is applied.
-7. Press **Clear** to reset the form and preview.
+4. Press **Analyze image**.
+5. Read the answer, model, latency, image details and the automatic location
+   hint (shown as **Context** in the result). Simple Markdown (bold text, bullet
+   and numbered lists) is rendered safely; all model text is HTML-escaped before
+   any formatting is applied.
+6. Press **Clear** to reset the form and preview.
+
+There is no location/context input: approximate location is inferred server-side
+from the connection and shown in the result metadata.
 
 The page is responsive and works on desktop and mobile widths. It uses no
 frontend framework and calls the same API described above. The browser checks
@@ -291,10 +311,10 @@ source .venv/bin/activate
 pytest
 ```
 
-Current suite: 82 tests pass, 1 opt-in integration test is skipped. Coverage
+Current suite: 110 tests pass, 1 opt-in integration test is skipped. Coverage
 includes image validation, provider error mapping, DeepSeek provider selection,
-config parsing, context handling, engine behaviour, API status codes, the CLI,
-health and static assets.
+config parsing, context handling, IP-location lookup/caching/privacy, engine
+behaviour, API status codes, the CLI, health and static assets.
 
 Test files:
 
@@ -340,19 +360,39 @@ provider's key (DeepSeek by default) are present. It never prints the key.
 
 ---
 
-## 12. Grounding and answer quality
+## 12. Location grounding and answer quality
 
-The provider receives a system instruction to answer only from the image and
-user-supplied context, to avoid inventing place/person/product names, and to say
-when it is uncertain. The optional `context` field is appended to the user
-message; the system instruction itself is fixed and not user-controlled.
+The product must not ask a glasses wearer to type context. The API therefore
+resolves a coarse location automatically:
 
-This matters for the travel use case: a vision model looking only at pixels can
-confuse visually similar landmarks. In practice, the same waterfall image was
-identified as a different African waterfall when no location was supplied. A
-short context line (or, later, GPS/Places data) is therefore much more reliable
-than asking the model to guess a name from a picture alone. Prompting reduces
-overconfident guesses but does not eliminate them.
+1. If an explicit `context` was sent by a trusted client (future GPS), use it.
+2. Otherwise take the client IP (optionally honouring `X-Forwarded-For` when
+   `TRUST_PROXY_HEADERS=true` behind a trusted proxy).
+3. Public IPs are looked up via the configured HTTPS geolocation endpoint
+   (default `ipwho.is`). Private/loopback IPs are never sent; in local
+   development the server can fall back to its own public IP location
+   (`IP_LOCATION_FALLBACK_TO_SERVER=true`) so localhost testing still works.
+4. The resulting short hint is sent to the vision model as context, and the
+   response includes `context_used` so the caller can see what was used.
+
+Privacy: no raw IP is logged; the in-memory cache is keyed by a SHA-256 hash of
+the IP; non-public addresses never leave the process; lookup failures are
+non-fatal. The geolocation provider does receive the public IP, so operators
+must decide whether that third-party request is acceptable. Set
+`IP_LOCATION_ENABLED=false` to disable the feature entirely.
+
+The provider also receives a fixed system instruction to answer only from the
+image and supplied context, avoid inventing place/person/product names, and say
+when it is uncertain. User context is placed in the user message, not the
+system instruction.
+
+This matters for travel: a vision model looking only at pixels can confuse
+visually similar landmarks. The same waterfall image was misidentified as a
+different African waterfall without location context. IP geolocation is still
+coarse (city/country, not GPS) and can be wrong on mobile carriers/VPNs; for
+production travel use, combine it with precise device location and Places/
+retrieval data. Prompting reduces overconfident guesses but does not eliminate
+them.
 
 The web UI renders a small safe subset of Markdown because models commonly
 reply with `**bold**` and bullet lists. It escapes all text first, then applies
@@ -375,9 +415,11 @@ only bold/italic/code and list formatting, so model output cannot inject HTML.
   vision-capable id if the default changes.
 - Text extraction/translation is emergent model behaviour, not a dedicated OCR
   pipeline.
-- Place/landmark identification from pixels alone is not guaranteed; the
-  optional `context` field is the current grounding mechanism. Production travel
-  use should add location/Places/retrieval grounding.
+- Place/landmark identification from pixels alone is not guaranteed. IP
+  geolocation is coarse and may be wrong on mobile carriers/VPNs; precise device
+  location and Places/retrieval grounding belong to later projects.
+- The default IP geolocation provider is a third-party service; its availability
+  and terms are outside this project's control.
 
 ---
 

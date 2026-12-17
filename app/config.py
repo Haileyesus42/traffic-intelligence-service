@@ -31,11 +31,29 @@ DEFAULT_MAX_IMAGE_DIMENSION = 2048
 DEFAULT_MAX_IMAGE_PIXELS = 40_000_000
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8000
+DEFAULT_IP_LOCATION_ENABLED = True
+DEFAULT_IP_LOCATION_ENDPOINT = "https://ipwho.is/{ip}"
+DEFAULT_IP_LOCATION_TIMEOUT_SECONDS = 3.0
+DEFAULT_IP_LOCATION_CACHE_TTL_SECONDS = 21600
+DEFAULT_TRUST_PROXY_HEADERS = False
+DEFAULT_IP_LOCATION_FALLBACK_TO_SERVER = True
+DEFAULT_IP_LOCATION_SELF_ENDPOINT = "https://ipwho.is/"
 ALLOWED_DETAIL_LEVELS = frozenset({"auto", "low", "high", "original"})
 
 
 class ConfigurationError(ValueError):
     """Raised when an environment variable has an invalid value."""
+
+
+def _read_bool(env: Mapping[str, str], name: str, default: bool) -> bool:
+    raw = env.get(name, "").strip().lower()
+    if not raw:
+        return default
+    if raw in {"1", "true", "yes", "on"}:
+        return True
+    if raw in {"0", "false", "no", "off"}:
+        return False
+    raise ConfigurationError(f"{name} must be true or false")
 
 
 def _read_number(
@@ -79,6 +97,14 @@ class Settings:
     openai_api_key: str | None = None
     openai_base_url: str = DEFAULT_OPENAI_BASE_URL
 
+    ip_location_enabled: bool = DEFAULT_IP_LOCATION_ENABLED
+    ip_location_endpoint: str = DEFAULT_IP_LOCATION_ENDPOINT
+    ip_location_timeout_seconds: float = DEFAULT_IP_LOCATION_TIMEOUT_SECONDS
+    ip_location_cache_ttl_seconds: int = DEFAULT_IP_LOCATION_CACHE_TTL_SECONDS
+    trust_proxy_headers: bool = DEFAULT_TRUST_PROXY_HEADERS
+    ip_location_fallback_to_server: bool = DEFAULT_IP_LOCATION_FALLBACK_TO_SERVER
+    ip_location_self_endpoint: str = DEFAULT_IP_LOCATION_SELF_ENDPOINT
+
     host: str = DEFAULT_HOST
     port: int = DEFAULT_PORT
 
@@ -107,6 +133,16 @@ class Settings:
             raise ConfigurationError("DEEPSEEK_BASE_URL must be an http(s) URL")
         if not self.openai_base_url.startswith(("http://", "https://")):
             raise ConfigurationError("OPENAI_BASE_URL must be an http(s) URL")
+        if not self.ip_location_endpoint.startswith(("http://", "https://")):
+            raise ConfigurationError("IP_LOCATION_ENDPOINT must be an http(s) URL")
+        if "{ip}" not in self.ip_location_endpoint:
+            raise ConfigurationError("IP_LOCATION_ENDPOINT must contain the {ip} placeholder")
+        if self.ip_location_timeout_seconds <= 0:
+            raise ConfigurationError("IP_LOCATION_TIMEOUT_SECONDS must be greater than 0")
+        if self.ip_location_cache_ttl_seconds < 0:
+            raise ConfigurationError("IP_LOCATION_CACHE_TTL_SECONDS must not be negative")
+        if not self.ip_location_self_endpoint.startswith(("http://", "https://")):
+            raise ConfigurationError("IP_LOCATION_SELF_ENDPOINT must be an http(s) URL")
         if not (1 <= self.port <= 65535):
             raise ConfigurationError("PORT must be between 1 and 65535")
 
@@ -182,6 +218,40 @@ class Settings:
             deepseek_base_url=(source.get("DEEPSEEK_BASE_URL") or DEFAULT_DEEPSEEK_BASE_URL).strip(),
             openai_api_key=(source.get("OPENAI_API_KEY") or "").strip() or None,
             openai_base_url=(source.get("OPENAI_BASE_URL") or DEFAULT_OPENAI_BASE_URL).strip(),
+            ip_location_enabled=_read_bool(
+                source, "IP_LOCATION_ENABLED", DEFAULT_IP_LOCATION_ENABLED
+            ),
+            ip_location_endpoint=(
+                source.get("IP_LOCATION_ENDPOINT") or DEFAULT_IP_LOCATION_ENDPOINT
+            ).strip(),
+            ip_location_timeout_seconds=float(
+                _read_number(
+                    source,
+                    "IP_LOCATION_TIMEOUT_SECONDS",
+                    DEFAULT_IP_LOCATION_TIMEOUT_SECONDS,
+                )
+            ),
+            ip_location_cache_ttl_seconds=int(
+                _read_number(
+                    source,
+                    "IP_LOCATION_CACHE_TTL_SECONDS",
+                    DEFAULT_IP_LOCATION_CACHE_TTL_SECONDS,
+                    integer=True,
+                    minimum=0,
+                )
+            ),
+            trust_proxy_headers=_read_bool(
+                source, "TRUST_PROXY_HEADERS", DEFAULT_TRUST_PROXY_HEADERS
+            ),
+            ip_location_fallback_to_server=_read_bool(
+                source,
+                "IP_LOCATION_FALLBACK_TO_SERVER",
+                DEFAULT_IP_LOCATION_FALLBACK_TO_SERVER,
+            ),
+            ip_location_self_endpoint=(
+                source.get("IP_LOCATION_SELF_ENDPOINT")
+                or DEFAULT_IP_LOCATION_SELF_ENDPOINT
+            ).strip(),
             host=(source.get("HOST") or DEFAULT_HOST).strip(),
             port=int(
                 _read_number(

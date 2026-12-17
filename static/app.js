@@ -9,7 +9,6 @@ const previewWrap = document.getElementById("preview-wrap");
 const preview = document.getElementById("preview");
 const previewMeta = document.getElementById("preview-meta");
 const questionInput = document.getElementById("question");
-const contextInput = document.getElementById("context");
 const analyzeButton = document.getElementById("analyze-btn");
 const analyzeLabel = document.getElementById("analyze-label");
 const spinner = document.getElementById("spinner");
@@ -180,6 +179,7 @@ function renderResult(data) {
       )}`
     );
   }
+  if (data.context_used) addMeta("Context", data.context_used);
   resultCard.classList.remove("hidden");
   resultCard.scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
@@ -187,7 +187,6 @@ function renderResult(data) {
 async function analyze() {
   const file = imageInput.files && imageInput.files[0];
   const question = questionInput.value.trim();
-  const context = contextInput.value.trim();
   if (!file || !question || analyzing) return;
 
   setError("");
@@ -197,7 +196,6 @@ async function analyze() {
     const form = new FormData();
     form.append("image", file);
     form.append("question", question);
-    if (context) form.append("context", context);
 
     const response = await fetch("/api/v1/vision/analyze", {
       method: "POST",
@@ -233,7 +231,6 @@ async function analyze() {
 function reset() {
   imageInput.value = "";
   questionInput.value = "";
-  contextInput.value = "";
   clearPreview();
   resultCard.classList.add("hidden");
   setError("");

@@ -12,6 +12,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.routes import get_app_settings, router
 from app.config import PROJECT_ROOT, Settings, get_settings
+from app.location import IpLocationResolver, build_location_resolver
 from app.vision.engine import VisionEngine
 from app.vision.errors import (
     ImageTooLargeError,
@@ -110,6 +111,7 @@ async def _http_error_handler(
 def create_app(
     settings: Settings | None = None,
     engine: VisionEngine | None = None,
+    location_resolver: IpLocationResolver | None = None,
 ) -> FastAPI:
     """Create the application.
 
@@ -118,6 +120,9 @@ def create_app(
     """
     resolved_settings = settings or get_settings()
     resolved_engine = engine or build_engine(resolved_settings)
+    resolved_location_resolver = location_resolver or build_location_resolver(
+        resolved_settings
+    )
 
     app = FastAPI(
         title="Umojee Vision Assistant",
@@ -126,6 +131,7 @@ def create_app(
     )
     app.state.settings = resolved_settings
     app.state.engine = resolved_engine
+    app.state.location_resolver = resolved_location_resolver
 
     app.add_exception_handler(VisionError, _vision_error_handler)
     app.add_exception_handler(RequestValidationError, _validation_error_handler)

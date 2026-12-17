@@ -44,6 +44,7 @@ integration and the extension points for future wearable input.
 Shared building blocks:
 
 - `app/config.py` — `Settings`, environment parsing, `.env` loading.
+- `app/location.py` — IP-based approximate location resolver (cache, privacy guards).
 - `app/vision/errors.py` — domain error hierarchy.
 - `app/vision/models.py` — Pydantic response/health models.
 - `app/vision/factory.py` — builds the default engine from settings.
@@ -54,31 +55,38 @@ Shared building blocks:
 
 1. Client sends `POST /api/v1/vision/analyze` as `multipart/form-data` with an
    image file and a question.
-2. FastAPI binds the fields. `get_app_settings` and `get_vision_engine` are
-   dependency-injected from `app.state`.
+2. FastAPI binds the fields. `get_app_settings`, `get_vision_engine` and
+   `get_location_resolver` are dependency-injected from `app.state`.
 3. The route rejects a missing upload, missing/blank question or declared
    oversized upload **before** reading the body into memory.
 4. The route reads at most `MAX_IMAGE_BYTES + 1` bytes, so an oversized stream
    cannot be buffered indefinitely.
-5. `VisionEngine.analyze(raw_bytes, question, context)`:
+5. The route resolves grounding context. An explicit `context` (future precise
+   GPS) wins; otherwise the injected `IpLocationResolver` uses the client IP
+   (honouring `X-Forwarded-For` only when explicitly trusted) and, for
+   loopback/private clients in local development, may fall back to the server's
+   own public IP. Lookup failures yield `None` and never fail the request.
+6. `VisionEngine.analyze(raw_bytes, question, context)`:
    - validates and normalizes the question (non-empty, length bound);
    - validates the optional context (max 500 characters, blank becomes `None`);
    - starts the latency clock;
    - asks `ImageProcessor` to validate and preprocess the image;
    - builds a base64 data URL from the normalized bytes;
    - calls the configured `ModelClient`;
-   - returns a `VisionResult` with metadata and latency.
-6. Provider-specific failures are raised as domain errors and translated to
+   - returns a `VisionResult` with metadata, the context used and latency.
+7. Provider-specific failures are raised as domain errors and translated to
    HTTP responses by the exception handlers in `app/main.py`.
-7. The response contains no stack trace, file path or API key.
+8. The response contains no stack trace, file path or API key.
 
 ### CLI
 
 1. The CLI checks that the path exists, is a regular file and is within the
    byte limit.
-2. It reads the file and calls the **same** `VisionEngine.analyze`, optionally
-   with `--context`.
-3. It prints either a human-readable block or JSON.
+2. It resolves approximate location from the machine's public IP (using the
+   same resolver/self endpoint), unless `--no-location` is given. `--context`
+   is an explicit developer override.
+3. It reads the file and calls the **same** `VisionEngine.analyze`.
+4. It prints either a human-readable block (including the context used) or JSON.
 
 The CLI's only extra responsibility is local path handling; it does not
 duplicate validation or provider logic.
@@ -247,6 +255,15 @@ and update the engine behind the same interface.
 - **Safe model-output rendering.** The web UI HTML-escapes model text before
   applying a small Markdown subset (bold, italic, inline code, lists), so model
   output cannot inject HTML.
+- **IP location privacy.** Private/loopback/invalid IPs never leave the process.
+  The in-memory cache is keyed by SHA-256 of the IP, raw IPs are not logged, and
+  lookup failures are non-fatal. Public IPs are sent to the configured
+  geolocation provider (that is the lookup), so operators should review that
+  third-party data flow; `IP_LOCATION_ENABLED=false` disables it. The result
+  reports the hint actually used in `context_used`.
+- **Proxy trust.** `X-Forwarded-For` is ignored unless `TRUST_PROXY_HEADERS=true`
+  is set behind a proxy that overwrites the header; otherwise a client could
+  spoof its own location hint.
 - **Git hygiene.** `.env`, `.venv`, caches and uploads are ignored.
 
 This is a lab project: it has no user authentication, per-user quotas or
@@ -258,9 +275,13 @@ network rate limiting. It should not be exposed publicly as-is.
 - Provider tests use a fake Responses client and construct real SDK exception
   objects; no network calls occur.
 - Engine tests use a fake `ModelClient` and an injected clock.
-- API tests build an app with `create_app(settings=..., engine=...)` and use
-  `TestClient`; no paid request is made.
-- CLI tests invoke `main(argv, engine=fake)` and inspect exit codes/output.
+- API tests build an app with `create_app(settings=..., engine=...,
+  location_resolver=fake)` and use `TestClient`; no paid request or live
+  geolocation call is made.
+- IP-location tests use `httpx.MockTransport` to cover parsing, caching,
+  private-IP skipping, failures and the server fallback.
+- CLI tests invoke `main(argv, engine=fake, location_resolver=fake)` and inspect
+  exit codes/output.
 - The real integration test is skipped unless explicitly enabled and credentials
   exist.
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 
 from app.config import Settings
+from app.location import IpLocationResolver
 from app.vision.engine import VisionEngine
 from app.vision.errors import (
     ImageTooLargeError,
@@ -25,20 +26,41 @@ def get_app_settings(request: Request) -> Settings:
     return request.app.state.settings
 
 
+def get_location_resolver(request: Request) -> IpLocationResolver | None:
+    return request.app.state.location_resolver
+
+
+def _client_ip(request: Request, *, trust_proxy_headers: bool) -> str | None:
+    """Return the client address, optionally honouring X-Forwarded-For.
+
+    Only enable TRUST_PROXY_HEADERS behind a proxy that overwrites the header;
+    otherwise a client could spoof its own location hint.
+    """
+    if trust_proxy_headers:
+        forwarded = request.headers.get("x-forwarded-for")
+        if forwarded:
+            first = forwarded.split(",", 1)[0].strip()
+            if first:
+                return first
+    return request.client.host if request.client else None
+
+
 @router.post(
     "/analyze",
     response_model=VisionResult,
     summary="Analyze an image with a natural-language question",
 )
 def analyze(
+    request: Request,
     image: UploadFile | None = File(default=None, description="JPEG, PNG or WebP image"),
     question: str | None = Form(default=None, description="Question about the image"),
     context: str | None = Form(
         default=None,
-        description="Optional grounding such as a location or event description",
+        description="Optional explicit location/context override (e.g. future GPS)",
     ),
     engine: VisionEngine = Depends(get_vision_engine),
     settings: Settings = Depends(get_app_settings),
+    location_resolver: IpLocationResolver | None = Depends(get_location_resolver),
 ) -> VisionResult:
     """Validate the upload, then run the shared VisionEngine."""
     if image is None:
@@ -64,4 +86,13 @@ def analyze(
     if not raw:
         raise InvalidImageError("The uploaded image is empty.")
 
-    return engine.analyze(raw, question, context=context)
+    # An explicit context (for example precise GPS from a phone app) wins.
+    # Otherwise infer a coarse location from the connection's IP address.
+    resolved_context = context.strip() if isinstance(context, str) and context.strip() else None
+    if resolved_context is None and settings.ip_location_enabled and location_resolver is not None:
+        resolved_context = location_resolver.resolve_for_client(
+            _client_ip(request, trust_proxy_headers=settings.trust_proxy_headers),
+            allow_server_fallback=settings.ip_location_fallback_to_server,
+        )
+
+    return engine.analyze(raw, question, context=resolved_context)
