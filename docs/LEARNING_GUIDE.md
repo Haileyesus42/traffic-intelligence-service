@@ -495,7 +495,50 @@ and on-device capture without rewriting this layer.
 5. Add a tiny prompt policy that asks for a two-sentence answer for a
    voice-oriented profile.
 
-## 12. Glossary
+## 12. Project 2: the Mock Meta Glasses Toolkit
+
+Project 2 simulates the glasses side without hardware. The core idea is a
+**Device Abstraction Layer**: a set of protocols that both the mock device and
+a future Meta Wearables Device Access Toolkit adapter implement.
+
+```
+App / session  ──>  WearableDevice (protocol)  ──>  MockGlassesDevice
+                       │
+                       └──> Real Meta DAT adapter (future)
+```
+
+Think of the protocol as a wall socket and each adapter as a plug. The session
+does not care whether the plug is software (mock) or physical glasses: it just
+calls `connect()`, `request_permission()`, `capture_frame()`, `status()` and
+`disconnect()`.
+
+The important pieces:
+
+- `VisionFrameSource` is the capture-only boundary. This matches the
+  `MockFrameSource` / `GlassesFrameSource` idea in the Umojee Vision plan.
+- `WearableDevice` adds device lifecycle, permissions and status.
+- `MockGlassesDevice` implements both; `MockCamera` supplies frames.
+- `GlassesSession` runs the sequence: connect, request camera permission,
+  capture, transmit, disconnect.
+- `FrameTransport` separates "how the image gets to the vision service" from the
+  device. `InMemoryVisionTransport` calls the engine; `HttpVisionTransport`
+  posts multipart form data to the FastAPI endpoint.
+- `FrameMetadata` carries device id, model, capture time, resolution, format,
+  size, battery and firmware. `to_context_text()` produces the compact metadata
+  string sent with the frame.
+
+Why simulate first: glasses hardware is hard to get, permission flows need
+review, connections fail, batteries drain, and repeated real-device testing is
+slow. A mock lets you test state transitions and error paths deterministically.
+The CLI (`python -m app.cli.glasses`) is a demo of the same stack.
+
+A useful lesson from this project: permissions and connection state are part of
+the device abstraction, not just the camera. A real wearable needs to answer
+"am I connected?", "has the user granted camera permission?", "is the battery
+low?" and "what happens if capture fails?" before it can be treated like a
+normal image source.
+
+## 13. Glossary
 
 - **VLM (Vision Language Model):** a model that accepts images and text and
   produces text.

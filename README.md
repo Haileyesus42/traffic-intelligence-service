@@ -1,17 +1,24 @@
-# Umojee Vision Assistant
+# Umojee Vision Lab
 
-Project 1 of the **Umojee Vision Engine**: a small, self-contained AI visual
-assistant. A user selects a photograph, asks a natural-language question about
-it, and receives an answer from a cloud Vision Language Model.
+This repository contains two practice projects for the **Umojee Vision Engine**:
+
+- **Project 1 — Umojee Vision Assistant** (this README): a small, self-contained
+  AI visual assistant. Select a photograph, ask a natural-language question, and
+  receive an answer from a cloud Vision Language Model.
+- **Project 2 — Mock Meta Glasses Toolkit** ([docs/MOCK_GLASSES.md](docs/MOCK_GLASSES.md)):
+  a hardware-free glasses simulator with camera capture, connection/permission
+  state, device status, and frame/metadata transmission through a Device
+  Abstraction Layer.
 
 The default cloud vision model is **DeepSeek V4.1 Flash** (API model id
 `deepseek-flash`). The provider is pluggable, and an optional OpenAI provider is
 included behind the same interface.
 
-This repository is deliberately independent of Meta Smart Glasses, the Umojee
-mobile app, LiveKit, voice recognition and the AI Concierge. It exists to prove
-the visual-intelligence component in isolation before it is integrated into
-`mmoja_backend`.
+The vision component is deliberately independent of Meta Smart Glasses, the
+Umojee mobile app, LiveKit, voice recognition and the AI Concierge. It exists
+to prove the visual-intelligence component in isolation before it is integrated
+into `mmoja_backend`. Project 2 simulates the glasses side without using any
+Meta SDK or physical hardware.
 
 ---
 
@@ -197,7 +204,8 @@ uvicorn app.main:app --host 127.0.0.1 --port 8000
 |---|---|---|
 | `image` | JPEG, PNG or WebP file | Yes |
 | `question` | text (max 2000 characters) | Yes |
-| `context` | optional explicit grounding override, max 500 characters (for example precise GPS from a future phone app) | No |
+| `context` | optional explicit grounding override, max 1000 characters (for example precise GPS from a future phone app) | No |
+| `device_metadata` | optional wearable capture metadata text (max 250 characters), appended to the model context | No |
 
 Successful response (`200`):
 
@@ -320,11 +328,12 @@ source .venv/bin/activate
 pytest
 ```
 
-Current suite: 127 tests pass, 1 opt-in integration test is skipped. Coverage
+Current suite: 155 tests pass, 1 opt-in integration test is skipped. Coverage
 includes image validation, provider error mapping, DeepSeek provider selection
 and web/image-search tool declaration, config parsing, context handling,
 IP-location lookup/caching/privacy, Google Vision grounding parsing/errors,
-engine behaviour, API status codes, the CLI, health and static assets.
+engine behaviour, API status codes, the CLI, health, static assets, and the
+Project 2 mock glasses device/camera/transport/session/CLI.
 
 Test files:
 
@@ -336,6 +345,11 @@ Test files:
 - `tests/test_api.py`
 - `tests/test_cli.py`
 - `tests/test_google_vision.py`
+- `tests/test_mock_camera.py`
+- `tests/test_mock_glasses.py`
+- `tests/test_glasses_transport.py`
+- `tests/test_glasses_session.py`
+- `tests/test_glasses_cli.py`
 - `tests/test_integration_vision.py` (opt-in)
 
 ---
@@ -500,6 +514,45 @@ bytes came from. A future smartphone camera, Meta Wearables Device Access
 Toolkit frame, simulated wearable or another manufacturer can produce bytes and
 call the same engine. No layer above the image processor assumes a file upload.
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the extension points.
+
+---
+
+## 15. Project 2 — Mock Meta Glasses Toolkit
+
+The toolkit lives in `app/wearables/` and is documented in
+[docs/MOCK_GLASSES.md](docs/MOCK_GLASSES.md).
+
+It provides:
+
+- **Device Abstraction Layer** — `WearableDevice` and `VisionFrameSource`
+  protocols. A real Meta DAT adapter can implement the same boundary later.
+- **`MockGlassesDevice`** — connect/disconnect, permission requests (camera,
+  location, microphone), battery/storage/thermal/wearing status, and capture.
+- **`MockCamera`** — cycles through supplied images or generates a synthetic
+  frame; can simulate camera failure.
+- **Transports** — `InMemoryVisionTransport` (calls `VisionEngine`) and
+  `HttpVisionTransport` (posts image + device metadata to the running API).
+- **`GlassesSession`** — connect → permission → capture → transmit → disconnect.
+- **Simulator CLI** — `python -m app.cli.glasses`.
+
+Quick simulator run:
+
+```bash
+# In-process (uses the configured DeepSeek key and may make a paid call)
+python -m app.cli.glasses --image "/path/to/photo.jpg" --question "What is this place?"
+
+# Send to an already-running API instead
+python -m app.cli.glasses   --image "/path/to/photo.jpg"   --question "What is this place?"   --api-url http://127.0.0.1:8001/api/v1/vision/analyze
+
+# Simulate a denied camera permission (no vision call)
+python -m app.cli.glasses --deny-camera
+```
+
+Project 2 tests use mocked cameras/transports and spend no API credits. The
+toolkit does not include the Meta Wearables Device Access Toolkit; the mock is
+the adapter used until hardware and the real SDK are available.
+
+---
 
 This repository is a standalone git project. `mmoja_backend` is not modified by
 this project.

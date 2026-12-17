@@ -20,7 +20,7 @@ from .providers.base import ModelClient
 logger = logging.getLogger(__name__)
 
 MAX_QUESTION_LENGTH = 2000
-MAX_CONTEXT_LENGTH = 500
+MAX_CONTEXT_LENGTH = 1000
 MAX_PROVIDER_CONTEXT_CHARS = 2000
 
 

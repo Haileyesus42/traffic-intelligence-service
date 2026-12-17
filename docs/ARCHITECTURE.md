@@ -70,7 +70,7 @@ Shared building blocks:
    own public IP. Lookup failures yield `None` and never fail the request.
 6. `VisionEngine.analyze(raw_bytes, question, context)`:
    - validates and normalizes the question (non-empty, length bound);
-   - validates the optional context (max 500 characters, blank becomes `None`);
+   - validates the optional context (max 1000 characters, blank becomes `None`);
    - starts the latency clock;
    - asks `ImageProcessor` to validate and preprocess the image;
    - if configured, asks the optional `VisualGroundingProvider` for candidate
@@ -339,11 +339,15 @@ interfaces can be tested deterministically without spending credits.
 The engine boundary is `image_bytes + question`. That is intentional: future
 input sources should produce bytes, not bypass validation.
 
-Planned but **not implemented** in this project:
+The simulator side is now implemented in Project 2 (`app/wearables/`): a
+`VisionFrameSource` / `WearableDevice` Device Abstraction Layer, a mock camera,
+simulated connection/permissions/status, and in-process/HTTP transports. See
+[MOCK_GLASSES.md](MOCK_GLASSES.md).
 
-- A `FrameSource` abstraction for a smartphone camera, Meta Wearables Device
-  Access Toolkit, simulator or other wearable.
-- A snapshot capture flow that hands bytes to the same `VisionEngine`.
+Still future work for real hardware:
+
+- A `GlassesFrameSource` adapter for the Meta Wearables Device Access Toolkit or
+  a smartphone camera.
 - Voice transcript capture that supplies the question, while this project's
   text question remains the contract.
 - Latency/telemetry labels for the capture source (upload, phone, glasses) at
@@ -359,3 +363,18 @@ No database, background queue, vector store, streaming transport, voice stack,
 LiveKit, Meta SDK, conversation memory or multi-image requests. These belong to
 later projects. Keeping them out makes the first visual component small,
 testable and easy to audit.
+
+## 12. Project 2: wearable simulation
+
+Project 2 adds `app/wearables/` without changing the vision core:
+
+- `WearableDevice` / `VisionFrameSource` protocols (Device Abstraction Layer)
+- `MockCamera` and `MockGlassesDevice` for capture, connection, permissions and
+  simulated battery/storage/thermal status
+- `GlassesSession` orchestration
+- `InMemoryVisionTransport` and `HttpVisionTransport`
+- a simulator CLI at `python -m app.cli.glasses`
+
+The HTTP transport sends the frame through the existing analyze endpoint and
+adds a `device_metadata` form field, which the API appends to the model context.
+The full design and usage are in [MOCK_GLASSES.md](MOCK_GLASSES.md).

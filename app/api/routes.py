@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 
 from app.config import Settings
 from app.location import IpLocationResolver
-from app.vision.engine import VisionEngine
+from app.vision.engine import MAX_CONTEXT_LENGTH, VisionEngine
 from app.vision.errors import (
     ImageTooLargeError,
     InvalidImageError,
@@ -15,6 +15,8 @@ from app.vision.errors import (
 from app.vision.models import VisionResult
 
 router = APIRouter(prefix="/api/v1/vision", tags=["vision"])
+
+MAX_DEVICE_METADATA_CHARS = 250
 
 
 def get_vision_engine(request: Request) -> VisionEngine:
@@ -58,6 +60,10 @@ def analyze(
         default=None,
         description="Optional explicit location/context override (e.g. future GPS)",
     ),
+    device_metadata: str | None = Form(
+        default=None,
+        description="Optional wearable device metadata text",
+    ),
     engine: VisionEngine = Depends(get_vision_engine),
     settings: Settings = Depends(get_app_settings),
     location_resolver: IpLocationResolver | None = Depends(get_location_resolver),
@@ -94,5 +100,21 @@ def analyze(
             _client_ip(request, trust_proxy_headers=settings.trust_proxy_headers),
             allow_server_fallback=settings.ip_location_fallback_to_server,
         )
+
+    metadata_text = (
+        device_metadata.strip()
+        if isinstance(device_metadata, str) and device_metadata.strip()
+        else None
+    )
+    if metadata_text:
+        metadata_text = metadata_text[:MAX_DEVICE_METADATA_CHARS]
+        if resolved_context:
+            remaining = MAX_CONTEXT_LENGTH - len(resolved_context) - 2
+            if remaining > 0:
+                resolved_context = (
+                    resolved_context + "\n\n" + metadata_text[:remaining]
+                )
+        else:
+            resolved_context = metadata_text[:MAX_CONTEXT_LENGTH]
 
     return engine.analyze(raw, question, context=resolved_context)

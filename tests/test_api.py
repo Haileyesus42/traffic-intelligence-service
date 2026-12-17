@@ -303,7 +303,7 @@ def test_overlong_context_returns_400() -> None:
     response = client.post(
         "/api/v1/vision/analyze",
         files={"image": ("photo.png", make_image(), "image/png")},
-        data={"question": "What is this?", "context": "x" * 501},
+        data={"question": "What is this?", "context": "x" * 1001},
     )
 
     assert response.status_code == 400
@@ -410,3 +410,46 @@ def test_visual_grounding_context_is_included_in_the_response() -> None:
     assert "Blue Nile Falls" in provider.calls[0]["context"]
     assert "Blue Nile Falls" in response.json()["context_used"]
     assert grounding.calls[0]["media_type"] == "image/png"
+
+
+def test_device_metadata_is_appended_to_the_context() -> None:
+    client, provider = make_client()
+
+    response = client.post(
+        "/api/v1/vision/analyze",
+        files={"image": ("photo.png", make_image(), "image/png")},
+        data={
+            "question": "What is this place?",
+            "device_metadata": "Wearable capture metadata: device_id=mock-glasses-001; battery=84%",
+        },
+    )
+
+    assert response.status_code == 200
+    assert provider.calls[0]["context"] == (
+        "Wearable capture metadata: device_id=mock-glasses-001; battery=84%"
+    )
+    assert "mock-glasses-001" in response.json()["context_used"]
+
+
+def test_device_metadata_fits_alongside_location_context() -> None:
+    resolver = FakeLocationResolver()
+    client, provider = make_client(
+        location_resolver=resolver,
+        ip_location_enabled=True,
+        trust_proxy_headers=True,
+    )
+
+    response = client.post(
+        "/api/v1/vision/analyze",
+        files={"image": ("photo.png", make_image(), "image/png")},
+        data={
+            "question": "What is this place?",
+            "device_metadata": "Wearable capture metadata: device_id=mock-glasses-001",
+        },
+        headers={"X-Forwarded-For": "8.8.8.8"},
+    )
+
+    assert response.status_code == 200
+    context = provider.calls[0]["context"]
+    assert "Test City" in context
+    assert "device_id=mock-glasses-001" in context
