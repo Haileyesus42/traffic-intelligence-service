@@ -383,8 +383,11 @@ must decide whether that third-party request is acceptable. Set
 
 The provider also receives a fixed system instruction to answer only from the
 image and supplied context, avoid inventing place/person/product names, and say
-when it is uncertain. User context is placed in the user message, not the
-system instruction.
+when it is uncertain. It treats the supplied country/region as a strong
+constraint: a landmark in another country must not be named unless the image
+itself shows clear evidence, and a conflict with the location hint must be
+stated rather than silently ignored. User context is placed in the user message,
+not the system instruction.
 
 This matters for travel: a vision model looking only at pixels can confuse
 visually similar landmarks. The same waterfall image was misidentified as a

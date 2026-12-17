@@ -219,7 +219,10 @@ Flow:
 5. The hint is cached in memory by a SHA-256 hash of the IP, not the raw IP, and
    is reported back as `context_used`. Lookup failures are non-fatal.
 6. A fixed system instruction still tells the model to use only the image and
-   supplied context, avoid inventing names, and state uncertainty.
+   supplied context, avoid inventing names, and state uncertainty. It treats the
+   supplied country/region as a strong constraint: a confident identification of
+   a landmark in another country requires clear in-image evidence, and a
+   conflict with the hint must be stated rather than silently ignored.
 
 Privacy trade-off: the geolocation provider necessarily receives the public IP.
 The raw IP is not logged here, and `IP_LOCATION_ENABLED=false` disables the whole

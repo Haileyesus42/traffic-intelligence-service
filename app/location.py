@@ -72,7 +72,8 @@ def _format_location(data: dict[str, Any]) -> str | None:
     hint = (
         "Approximate location inferred from the request IP: "
         + ", ".join(parts)
-        + ". This is coarse and may be inaccurate."
+        + ". This is a coarse IP guess; the actual scene may be elsewhere in "
+        "the same country or region. Use it only as a location hint."
     )
     return hint[:MAX_LOCATION_CONTEXT_CHARS]
 

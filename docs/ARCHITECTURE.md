@@ -163,9 +163,12 @@ client.responses.create(
 
 `GROUNDING_INSTRUCTIONS` is a fixed system instruction that tells the model to
 answer from the image and supplied context, avoid inventing place/person/product
-names, and state uncertainty rather than guess. The optional context is placed
-in the **user** message, not the system instruction, so it cannot replace the
-grounding rules. A vision model without location context can confuse visually
+names, and state uncertainty rather than guess. It also treats the supplied
+country/region as a strong constraint: naming a landmark in another country
+requires clear in-image evidence, and a conflict with the location hint must be
+stated rather than silently ignored. The optional context is placed in the
+**user** message, not the system instruction, so it cannot replace the grounding
+rules. A vision model without location context can confuse visually
 similar landmarks; context is the current grounding mechanism, and prompt rules
 reduce but do not eliminate overconfident identification.
 
