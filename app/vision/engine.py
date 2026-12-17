@@ -14,12 +14,14 @@ from typing import Callable
 from .errors import InvalidContextError, InvalidQuestionError
 from .image_processor import ImageProcessor
 from .models import ImageMetadata, VisionResult
+from .grounding.base import VisualGroundingProvider
 from .providers.base import ModelClient
 
 logger = logging.getLogger(__name__)
 
 MAX_QUESTION_LENGTH = 2000
 MAX_CONTEXT_LENGTH = 500
+MAX_PROVIDER_CONTEXT_CHARS = 2000
 
 
 class VisionEngine:
@@ -30,10 +32,12 @@ class VisionEngine:
         *,
         provider: ModelClient,
         image_processor: ImageProcessor,
+        visual_grounding: VisualGroundingProvider | None = None,
         clock: Callable[[], float] = time.perf_counter,
     ) -> None:
         self._provider = provider
         self._image_processor = image_processor
+        self._visual_grounding = visual_grounding
         self._clock = clock
 
     @property
@@ -57,10 +61,26 @@ class VisionEngine:
         started = self._clock()
 
         processed = self._image_processor.process(image)
+
+        visual_context: str | None = None
+        if self._visual_grounding is not None:
+            try:
+                visual_context = self._visual_grounding.ground(
+                    image_bytes=processed.data,
+                    media_type=processed.media_type,
+                )
+            except Exception:  # noqa: BLE001 - optional provider must never break analysis
+                logger.warning(
+                    "Visual grounding failed; continuing without it", exc_info=True
+                )
+            if visual_context:
+                logger.info("Visual grounding context was added")
+
+        combined_context = self._compose_context(normalized_context, visual_context)
         answer = self._provider.analyze(
             image_data_url=processed.to_data_url(),
             question=normalized_question,
-            context=normalized_context,
+            context=combined_context,
         )
 
         elapsed_ms = max(0, int(round((self._clock() - started) * 1000)))
@@ -74,7 +94,7 @@ class VisionEngine:
             answer=answer.answer,
             model=answer.model,
             latency_ms=elapsed_ms,
-            context_used=normalized_context,
+            context_used=combined_context,
             image=ImageMetadata(
                 format=processed.format,
                 width=processed.width,
@@ -116,3 +136,10 @@ class VisionEngine:
                 f"Context must be at most {MAX_CONTEXT_LENGTH} characters."
             )
         return normalized
+
+    @staticmethod
+    def _compose_context(base: str | None, grounding: str | None) -> str | None:
+        parts = [part for part in (base, grounding) if part]
+        if not parts:
+            return None
+        return "\n\n".join(parts)[:MAX_PROVIDER_CONTEXT_CHARS]

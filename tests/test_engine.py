@@ -187,3 +187,64 @@ def test_overlong_context_is_rejected() -> None:
         )
 
     assert provider.calls == []
+
+
+class FakeGrounding:
+    def __init__(
+        self,
+        *,
+        context: str | None = "Visual search candidates from Google Cloud Vision (hints, not proof): Landmark candidates: Blue Nile Falls",
+        error: Exception | None = None,
+    ) -> None:
+        self.context = context
+        self.error = error
+        self.calls: list[dict[str, Any]] = []
+
+    def ground(self, *, image_bytes: bytes, media_type: str) -> str | None:
+        self.calls.append({"image_bytes": image_bytes, "media_type": media_type})
+        if self.error is not None:
+            raise self.error
+        return self.context
+
+
+def test_visual_grounding_is_combined_with_the_base_context() -> None:
+    provider = FakeProvider()
+    grounding = FakeGrounding()
+    engine = make_engine(provider, visual_grounding=grounding)
+
+    result = engine.analyze(
+        make_png(),
+        "What is this place?",
+        context="Location: Addis Ababa, Ethiopia",
+    )
+
+    combined = provider.calls[0]["context"]
+    assert "Location: Addis Ababa, Ethiopia" in combined
+    assert "Blue Nile Falls" in combined
+    assert result.context_used == combined
+    assert grounding.calls[0]["media_type"] == "image/png"
+
+
+def test_visual_grounding_can_supply_context_without_a_base_context() -> None:
+    provider = FakeProvider()
+    grounding = FakeGrounding(context="Visual candidates: Eiffel Tower")
+    engine = make_engine(provider, visual_grounding=grounding)
+
+    result = engine.analyze(make_png(), "What is this?")
+
+    assert provider.calls[0]["context"] == "Visual candidates: Eiffel Tower"
+    assert result.context_used == "Visual candidates: Eiffel Tower"
+
+
+def test_visual_grounding_failure_does_not_break_analysis() -> None:
+    provider = FakeProvider()
+    grounding = FakeGrounding(error=RuntimeError("google is down"))
+    engine = make_engine(provider, visual_grounding=grounding)
+
+    result = engine.analyze(
+        make_png(), "What is this place?", context="Location: Ethiopia"
+    )
+
+    assert result.answer
+    assert result.context_used == "Location: Ethiopia"
+    assert provider.calls[0]["context"] == "Location: Ethiopia"

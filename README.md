@@ -20,6 +20,7 @@ the visual-intelligence component in isolation before it is integrated into
 - Upload or select a JPEG, PNG or WebP image through a web page or the CLI.
 - Ask any natural-language question about the image.
 - Infer approximate location automatically from the client IP (no user-entered context).
+- Optionally use Google Cloud Vision landmark/web detection as an extra visual hint (disabled by default).
 - Send the processed image and question to the DeepSeek **Responses API** using
   the vision-capable `deepseek-flash` model.
 - Return a structured result: answer, model identifier, processing latency and
@@ -81,6 +82,8 @@ More detail: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 | OpenAI adapter (optional) | `app/vision/providers/openai_client.py` | Optional provider using the same adapter. |
 | Vision engine | `app/vision/engine.py` | Validate question, preprocess image, call provider, measure latency, return structured result. |
 | IP location | `app/location.py` | Infer a coarse location hint from the client IP for grounding; private IPs are skipped and results are cached by hashed IP. |
+| Visual grounding contract | `app/vision/grounding/base.py` | Optional `VisualGroundingProvider` protocol. |
+| Google Vision grounding | `app/vision/grounding/google_vision.py` | Optional Google Cloud Vision Landmark + Web Detection adapter; disabled unless enabled and keyed. |
 | Engine factory | `app/vision/factory.py` | Wire the selected provider from configuration (shared by API and CLI). |
 | API routes | `app/api/routes.py` | Upload handling, question validation, dependency injection. |
 | Application | `app/main.py` | FastAPI app, health endpoint, error handlers, static web UI. |
@@ -139,6 +142,10 @@ Copy `.env.example` to `.env`. Never commit `.env`; it is listed in
 | `IP_LOCATION_FALLBACK_TO_SERVER` | `true` | Local/private clients fall back to the server's public IP location (for localhost development). |
 | `IP_LOCATION_SELF_ENDPOINT` | `https://ipwho.is/` | Endpoint that locates the caller without an IP argument. |
 | `TRUST_PROXY_HEADERS` | `false` | Honour `X-Forwarded-For`; enable only behind a trusted proxy that overwrites it. |
+| `GOOGLE_VISION_ENABLED` | `false` | Enable optional Google Cloud Vision visual grounding. |
+| `GOOGLE_CLOUD_VISION_API_KEY` | *(empty)* | Google Cloud API key with the Vision API enabled. Never logged. |
+| `GOOGLE_VISION_ENDPOINT` | `https://vision.googleapis.com/v1/images:annotate` | Vision annotate endpoint. |
+| `GOOGLE_VISION_TIMEOUT_SECONDS` | `5` | Visual-grounding lookup timeout. |
 | `HOST` / `PORT` | `127.0.0.1` / `8000` | Server bind settings for `run.py`. |
 | `RUN_REAL_VISION_TEST` | `0` | Set to `1` to opt into the paid integration test. |
 
@@ -311,10 +318,11 @@ source .venv/bin/activate
 pytest
 ```
 
-Current suite: 110 tests pass, 1 opt-in integration test is skipped. Coverage
+Current suite: 124 tests pass, 1 opt-in integration test is skipped. Coverage
 includes image validation, provider error mapping, DeepSeek provider selection,
-config parsing, context handling, IP-location lookup/caching/privacy, engine
-behaviour, API status codes, the CLI, health and static assets.
+config parsing, context handling, IP-location lookup/caching/privacy, Google
+Vision grounding parsing/errors, engine behaviour, API status codes, the CLI,
+health and static assets.
 
 Test files:
 
@@ -325,6 +333,7 @@ Test files:
 - `tests/test_engine.py`
 - `tests/test_api.py`
 - `tests/test_cli.py`
+- `tests/test_google_vision.py`
 - `tests/test_integration_vision.py` (opt-in)
 
 ---
@@ -356,7 +365,14 @@ provider's key (DeepSeek by default) are present. It never prints the key.
 - DeepSeek resizes images for inference and caps image token cost per image;
   larger source images, higher `VISION_DETAIL` levels and longer questions can
   still change total cost. The exact rates live on the provider's pricing page.
-- Image dimensions, the model and the detail level are the main cost levers.
+- If Google Vision grounding is enabled, each analysis sends the image to Google
+  Cloud Vision for two features (Landmark Detection + Web Detection). Current
+  pricing lists the first 1,000 units per feature per month as free, then about
+  $1.50/1,000 for Landmark Detection and $3.50/1,000 for Web Detection
+  ([Cloud Vision pricing](https://cloud.google.com/vision/pricing)). That is a
+  small per-image cost but it is a second billable provider.
+- Image dimensions, the model, the detail level and optional visual grounding
+  are the main cost levers.
 
 ---
 
@@ -380,6 +396,21 @@ the IP; non-public addresses never leave the process; lookup failures are
 non-fatal. The geolocation provider does receive the public IP, so operators
 must decide whether that third-party request is acceptable. Set
 `IP_LOCATION_ENABLED=false` to disable the feature entirely.
+
+### Optional Google Cloud Vision grounding
+
+With `GOOGLE_VISION_ENABLED=true` and `GOOGLE_CLOUD_VISION_API_KEY` set, the
+processed image is also sent to Google Cloud Vision for **Landmark Detection**
+and **Web Detection**. The returned landmark names, best-guess labels and web
+entities are reduced to a compact hint and appended to `context_used`; DeepSeek
+still writes the final answer. The provider is disabled by default and any
+failure is non-fatal (analysis continues without it).
+
+This is the official, supported way to approximate reverse image search.
+Google Lens itself has no public API; third-party wrappers are unofficial and
+should not be relied on for production. Enabling Google grounding means frames
+go to two cloud providers (Google and DeepSeek), so review privacy and billing
+before turning it on.
 
 The provider also receives a fixed system instruction to answer only from the
 image and supplied context, avoid inventing place/person/product names, and say
@@ -427,6 +458,9 @@ only bold/italic/code and list formatting, so model output cannot inject HTML.
   location and Places/retrieval grounding belong to later projects.
 - The default IP geolocation provider is a third-party service; its availability
   and terms are outside this project's control.
+- Google Cloud Vision grounding is optional, disabled by default, and requires a
+  Google Cloud project with billing and the Vision API enabled. It sends the
+  image to Google in addition to the vision model provider.
 
 ---
 

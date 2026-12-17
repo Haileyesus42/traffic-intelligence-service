@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from app.config import ConfigurationError, Settings
 from app.vision.engine import VisionEngine
+from app.vision.grounding.google_vision import build_visual_grounding
 from app.vision.image_processor import ImageProcessor
 from app.vision.providers.deepseek_client import DeepSeekModelClient
 from app.vision.providers.openai_client import OpenAIModelClient
@@ -42,4 +43,8 @@ def build_engine(settings: Settings) -> VisionEngine:
             f"Unsupported vision provider: {settings.vision_provider}"
         )
 
-    return VisionEngine(provider=provider, image_processor=processor)
+    return VisionEngine(
+        provider=provider,
+        image_processor=processor,
+        visual_grounding=build_visual_grounding(settings),
+    )

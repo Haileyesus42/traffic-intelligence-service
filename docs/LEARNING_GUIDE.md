@@ -234,15 +234,42 @@ or VPNs. For production travel use, combine it with precise device location and
 Places/retrieval data rather than treating it as GPS. Prompting reduces
 overconfident guesses but does not eliminate them.
 
+### 4.7 Optional visual grounding: Google Cloud Vision
+
+Location context helps, but an ambiguous image can still benefit from a
+landmark/reverse-image lookup. Google Lens has **no official public API**. The
+supported approximation is Google Cloud Vision:
+
+- **Landmark Detection** returns landmark names (with confidence/locations).
+- **Web Detection** returns best-guess labels, web entities and pages with
+  matching images — the closest thing to reverse image search.
+
+The optional `GoogleVisionGroundingProvider` sends the already-processed image
+to the Vision API for both features, compresses the results into a short hint
+("Landmark candidates: …", "Web entities: …"), and returns it. `VisionEngine`
+appends that hint to the location context; the combined text goes to DeepSeek
+and is reported in `context_used`. DeepSeek still writes the final answer; the
+Google text is treated as a hint, not as instructions.
+
+It is **disabled by default** (`GOOGLE_VISION_ENABLED=false`) and needs a Google
+Cloud project with billing plus a Vision-enabled API key. HTTP/JSON errors return
+`None`, and the engine catches unexpected errors, so grounding can never break
+the analysis. Be aware of cost (two Vision features per image, free tier then
+usage-based) and privacy (the frame is sent to Google in addition to DeepSeek).
+Google Lens wrappers such as SerpApi/Apify are unofficial and can break or
+violate terms.
+
 ## 5. Orchestration (`app/vision/engine.py`)
 
-`VisionEngine.analyze(image, question, context=None)` does five things in order:
+`VisionEngine.analyze(image, question, context=None)` does these steps in order:
 
 1. validate/normalize the question and optional context;
 2. start a `perf_counter` timer;
 3. run `ImageProcessor.process`;
-4. build the data URL and call the provider;
-5. compute latency and return a `VisionResult`.
+4. optionally call the `VisualGroundingProvider` and append its hint to the
+   context;
+5. build the data URL and call the provider;
+6. compute latency and return a `VisionResult`.
 
 The clock is injectable. Tests pass a tiny function returning known timestamps,
 so a 250 ms latency can be asserted without sleeping. This is a small example of
@@ -463,6 +490,10 @@ and on-device capture without rewriting this layer.
   not GPS, and easily wrong on carriers/VPNs.
 - **Trusted proxy:** a reverse proxy that overwrites `X-Forwarded-For` with the
   real client address. Only then is that header safe to trust.
+- **Visual grounding:** supplying candidate landmarks/labels from an image-search
+  or landmark-detection service to the VLM as hints.
+- **Landmark Detection / Web Detection:** Google Cloud Vision features for named
+  landmarks and reverse-image-style web matches, respectively.
 - **System instruction:** a fixed instruction supplied separately from the
   user's message (here the `instructions` field). It sets behavioural rules; the
   user's question and context are kept in the user message.

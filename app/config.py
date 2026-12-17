@@ -38,6 +38,9 @@ DEFAULT_IP_LOCATION_CACHE_TTL_SECONDS = 21600
 DEFAULT_TRUST_PROXY_HEADERS = False
 DEFAULT_IP_LOCATION_FALLBACK_TO_SERVER = True
 DEFAULT_IP_LOCATION_SELF_ENDPOINT = "https://ipwho.is/"
+DEFAULT_GOOGLE_VISION_ENABLED = False
+DEFAULT_GOOGLE_VISION_ENDPOINT = "https://vision.googleapis.com/v1/images:annotate"
+DEFAULT_GOOGLE_VISION_TIMEOUT_SECONDS = 5.0
 ALLOWED_DETAIL_LEVELS = frozenset({"auto", "low", "high", "original"})
 
 
@@ -105,6 +108,11 @@ class Settings:
     ip_location_fallback_to_server: bool = DEFAULT_IP_LOCATION_FALLBACK_TO_SERVER
     ip_location_self_endpoint: str = DEFAULT_IP_LOCATION_SELF_ENDPOINT
 
+    google_vision_enabled: bool = DEFAULT_GOOGLE_VISION_ENABLED
+    google_vision_api_key: str | None = None
+    google_vision_endpoint: str = DEFAULT_GOOGLE_VISION_ENDPOINT
+    google_vision_timeout_seconds: float = DEFAULT_GOOGLE_VISION_TIMEOUT_SECONDS
+
     host: str = DEFAULT_HOST
     port: int = DEFAULT_PORT
 
@@ -143,6 +151,10 @@ class Settings:
             raise ConfigurationError("IP_LOCATION_CACHE_TTL_SECONDS must not be negative")
         if not self.ip_location_self_endpoint.startswith(("http://", "https://")):
             raise ConfigurationError("IP_LOCATION_SELF_ENDPOINT must be an http(s) URL")
+        if not self.google_vision_endpoint.startswith(("http://", "https://")):
+            raise ConfigurationError("GOOGLE_VISION_ENDPOINT must be an http(s) URL")
+        if self.google_vision_timeout_seconds <= 0:
+            raise ConfigurationError("GOOGLE_VISION_TIMEOUT_SECONDS must be greater than 0")
         if not (1 <= self.port <= 65535):
             raise ConfigurationError("PORT must be between 1 and 65535")
 
@@ -252,6 +264,26 @@ class Settings:
                 source.get("IP_LOCATION_SELF_ENDPOINT")
                 or DEFAULT_IP_LOCATION_SELF_ENDPOINT
             ).strip(),
+            google_vision_enabled=_read_bool(
+                source, "GOOGLE_VISION_ENABLED", DEFAULT_GOOGLE_VISION_ENABLED
+            ),
+            google_vision_api_key=(
+                source.get("GOOGLE_CLOUD_VISION_API_KEY")
+                or source.get("GOOGLE_VISION_API_KEY")
+                or ""
+            ).strip()
+            or None,
+            google_vision_endpoint=(
+                source.get("GOOGLE_VISION_ENDPOINT")
+                or DEFAULT_GOOGLE_VISION_ENDPOINT
+            ).strip(),
+            google_vision_timeout_seconds=float(
+                _read_number(
+                    source,
+                    "GOOGLE_VISION_TIMEOUT_SECONDS",
+                    DEFAULT_GOOGLE_VISION_TIMEOUT_SECONDS,
+                )
+            ),
             host=(source.get("HOST") or DEFAULT_HOST).strip(),
             port=int(
                 _read_number(

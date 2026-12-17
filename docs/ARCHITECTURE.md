@@ -48,6 +48,8 @@ Shared building blocks:
 - `app/vision/errors.py` — domain error hierarchy.
 - `app/vision/models.py` — Pydantic response/health models.
 - `app/vision/factory.py` — builds the default engine from settings.
+- `app/vision/grounding/` — optional visual-grounding provider contract and the
+  Google Cloud Vision implementation.
 
 ## 3. Request lifecycle
 
@@ -71,9 +73,12 @@ Shared building blocks:
    - validates the optional context (max 500 characters, blank becomes `None`);
    - starts the latency clock;
    - asks `ImageProcessor` to validate and preprocess the image;
+   - if configured, asks the optional `VisualGroundingProvider` for candidate
+     landmarks/labels and appends that hint to the context;
    - builds a base64 data URL from the normalized bytes;
    - calls the configured `ModelClient`;
-   - returns a `VisionResult` with metadata, the context used and latency.
+   - returns a `VisionResult` with metadata, the combined context used and
+     latency.
 7. Provider-specific failures are raised as domain errors and translated to
    HTTP responses by the exception handlers in `app/main.py`.
 8. The response contains no stack trace, file path or API key.
@@ -172,6 +177,22 @@ system instruction, so it cannot replace the grounding rules. A vision model wit
 similar landmarks; context is the current grounding mechanism, and prompt rules
 reduce but do not eliminate overconfident identification.
 
+### Optional Google Cloud Vision grounding
+
+When `GOOGLE_VISION_ENABLED=true` and a key is configured, `VisionEngine` asks
+`GoogleVisionGroundingProvider` to inspect the processed image before calling
+the VLM. The adapter posts the image to Google Cloud Vision for
+`LANDMARK_DETECTION` and `WEB_DETECTION`, then compresses the results into a
+short hint (landmark candidates, best-guess labels, web entities). The hint is
+appended to the location context and the combined string is both sent to the
+model and returned in `context_used`.
+
+The provider is optional and disabled by default. Missing keys disable it,
+HTTP/JSON failures return `None`, and the engine catches any unexpected
+grounding exception so it can never fail the vision request. Google Lens has no
+public API; Cloud Vision is the official supported approximation of reverse
+image search. Google also receives the image when this feature is enabled.
+
 The answer is read from `response.output_text`. The model identifier returned
 by the provider is reported back; if it is absent, the configured model name is
 used as a fallback label. The client never substitutes a different model or
@@ -267,6 +288,10 @@ and update the engine behind the same interface.
 - **Proxy trust.** `X-Forwarded-For` is ignored unless `TRUST_PROXY_HEADERS=true`
   is set behind a proxy that overwrites the header; otherwise a client could
   spoof its own location hint.
+- **Third-party image flow.** Optional Google Vision grounding sends the
+  processed image to Google in addition to the vision model provider. It is
+  off by default, requires an explicit key, and its candidate text is treated
+  as a hint, not as an instruction.
 - **Git hygiene.** `.env`, `.venv`, caches and uploads are ignored.
 
 This is a lab project: it has no user authentication, per-user quotas or
@@ -283,6 +308,8 @@ network rate limiting. It should not be exposed publicly as-is.
   geolocation call is made.
 - IP-location tests use `httpx.MockTransport` to cover parsing, caching,
   private-IP skipping, failures and the server fallback.
+- Google Vision tests use `httpx.MockTransport` to cover request shape, parsing,
+  empty/error responses, key/enable gating and engine-level non-fatal failure.
 - CLI tests invoke `main(argv, engine=fake, location_resolver=fake)` and inspect
   exit codes/output.
 - The real integration test is skipped unless explicitly enabled and credentials

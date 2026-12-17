@@ -45,6 +45,16 @@ class FakeLocationResolver:
         return self.hint
 
 
+class FakeGrounding:
+    def __init__(self, context: str = "Visual candidates: Blue Nile Falls") -> None:
+        self.context = context
+        self.calls: list[dict[str, Any]] = []
+
+    def ground(self, *, image_bytes: bytes, media_type: str) -> str | None:
+        self.calls.append({"image_bytes": image_bytes, "media_type": media_type})
+        return self.context
+
+
 class FakeProvider:
     model = "fake-vision-model"
 
@@ -79,6 +89,7 @@ def make_client(
     location_resolver: Any | None = None,
     ip_location_enabled: bool = False,
     trust_proxy_headers: bool = False,
+    visual_grounding: Any | None = None,
 ) -> tuple[TestClient, FakeProvider]:
     fake = provider or FakeProvider()
     settings = Settings(
@@ -90,6 +101,7 @@ def make_client(
     )
     engine = VisionEngine(
         provider=fake,
+        visual_grounding=visual_grounding,
         image_processor=ImageProcessor(
             max_bytes=settings.max_image_bytes,
             max_dimension=settings.max_image_dimension,
@@ -382,3 +394,19 @@ def test_forwarded_header_is_ignored_unless_proxy_headers_are_trusted() -> None:
     )
 
     assert resolver.calls[0]["ip"] != "8.8.8.8"
+
+
+def test_visual_grounding_context_is_included_in_the_response() -> None:
+    grounding = FakeGrounding()
+    client, provider = make_client(visual_grounding=grounding)
+
+    response = client.post(
+        "/api/v1/vision/analyze",
+        files={"image": ("photo.png", make_image(), "image/png")},
+        data={"question": "What is this place?"},
+    )
+
+    assert response.status_code == 200
+    assert "Blue Nile Falls" in provider.calls[0]["context"]
+    assert "Blue Nile Falls" in response.json()["context_used"]
+    assert grounding.calls[0]["media_type"] == "image/png"

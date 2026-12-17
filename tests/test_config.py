@@ -88,3 +88,29 @@ def test_ip_location_endpoint_requires_an_ip_placeholder() -> None:
 def test_invalid_boolean_is_rejected() -> None:
     with pytest.raises(ConfigurationError):
         Settings.from_env({"IP_LOCATION_ENABLED": "maybe"})
+
+
+def test_google_vision_is_disabled_by_default_and_parses_settings() -> None:
+    default = Settings.from_env({})
+    assert default.google_vision_enabled is False
+    assert default.google_vision_api_key is None
+    assert (
+        default.google_vision_endpoint
+        == "https://vision.googleapis.com/v1/images:annotate"
+    )
+
+    configured = Settings.from_env(
+        {
+            "GOOGLE_VISION_ENABLED": "true",
+            "GOOGLE_CLOUD_VISION_API_KEY": "google-key",
+            "GOOGLE_VISION_TIMEOUT_SECONDS": "7",
+        }
+    )
+    assert configured.google_vision_enabled is True
+    assert configured.google_vision_api_key == "google-key"
+    assert configured.google_vision_timeout_seconds == 7.0
+
+
+def test_google_vision_key_alias_is_supported() -> None:
+    settings = Settings.from_env({"GOOGLE_VISION_API_KEY": "alias-key"})
+    assert settings.google_vision_api_key == "alias-key"
