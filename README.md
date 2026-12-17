@@ -1,6 +1,18 @@
-# Umojee Vision Lab
+# Bahir Dar Traffic Intelligence & Enforcement
 
-This repository contains two practice projects for the **Umojee Vision Engine**:
+> **Stage 1 production backend:** The camera-registry API and PostgreSQL foundation live in [`backend/`](backend/) and are documented in [backend/README.md](backend/README.md). The repository directory retains its historical internal name `umojee-vision-lab`; the legacy Vision Assistant and Mock Glasses Toolkit sections remain below for reference.
+>
+> ```bash
+> # from the repository root
+> source .venv/bin/activate
+> pip install -r backend/requirements.txt
+> alembic -c backend/alembic.ini upgrade head
+> uvicorn backend.app.main:app --host 127.0.0.1 --port 8010
+> ```
+>
+> The Stage 1 backend provides PostgreSQL-backed camera registration, updates, deactivation, filtering, pagination, database health checks and encrypted RTSP credential handling. Existing Vision Assistant behavior in this README is unchanged.
+
+The legacy sections below document two practice projects for the **Umojee Vision Engine**:
 
 - **Project 1 — Umojee Vision Assistant** (this README): a small, self-contained
   AI visual assistant. Select a photograph, ask a natural-language question, and
